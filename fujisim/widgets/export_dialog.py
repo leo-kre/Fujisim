@@ -89,7 +89,7 @@ class ExportDialog(QDialog):
             self.cs.setCurrentText(qs.value("exp_cs", "sRGB"))
             self.tpl.setText(qs.value("exp_tpl", naming.DEFAULT))
             self.overwrite.setChecked(str(qs.value("exp_ow", "false")).lower() == "true")
-        except Exception:  # noqa: BLE001
+        except (ValueError, TypeError, OSError):   # korrupte/fehlende QSettings -> sinnvolle Defaults
             self.quality.setValue(95)
             self.noup.setChecked(True)
         self._qs = qs
@@ -147,6 +147,6 @@ class ExportDialog(QDialog):
             self._qs.setValue("exp_cs", self.cs.currentText())
             self._qs.setValue("exp_tpl", self.tpl.text())
             self._qs.setValue("exp_ow", self.overwrite.isChecked())
-        except Exception:  # noqa: BLE001
+        except OSError:   # QSettings-Backend nicht schreibbar -> Einstellungen werden diesmal nicht gemerkt
             pass
         super().accept()
