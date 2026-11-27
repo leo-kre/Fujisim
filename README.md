@@ -2,11 +2,21 @@
 
 Sony-RAW (ARW, A7 III) → Fujifilm-Looks mit den **Einstellungen der Fuji-Kamera** (Rezepte 1:1 übertragbar).
 
+## Unterstützte Dateien
+RAW (Sony ARW, Fuji RAF, DNG, CR2/CR3, NEF, ORF, RW2, PEF …) und normale Bilder (JPEG, PNG, TIFF, WebP, BMP; HEIC nur mit `uv add pillow-heif`).
+Normale Bilder werden als sRGB gelesen (eingebettete Profile wie AdobeRGB/Display P3 werden umgerechnet), die Gamma-Kurve entfernt und dann
+wie RAW-Daten behandelt. Sie haben aber schon eine Tonkurve und einen festen Weißabgleich: Film-Looks werden dadurch kontrastreicher/dunkler als bei RAW
+(Belichtung ggf. anheben), und ausgebrannte Lichter lassen sich nicht zurückholen.
+
 ## Start
 ```bash
-cd ~/Downloads/fujisim && source .venv/bin/activate
-python -m fujisim              # GUI (Dateien/Ordner per Drag & Drop)
+cd ~/Downloads/fujisim && uv sync
+uv run fujisim                 # GUI (Dateien/Ordner per Drag & Drop)
 ```
+
+Liegt das Projekt in einem iCloud-Ordner (z. B. Schreibtisch/Dokumente), versteckt macOS Dateien in `.venv` und legt Kopien an;
+Python und Qt ignorieren sie dann. Abhilfe: die Umgebung außerhalb von iCloud ablegen, z. B. in `~/.zshrc`:
+`export UV_PROJECT_ENVIRONMENT=$HOME/.venvs/fujisim`.
 
 ## Wie die Looks entstehen
 - **Offizielle Fuji-LUTs** (`luts/*.cube`, F-Log2C → Rec.709): Provia, Velvia, Astia, Classic Chrome,
@@ -51,7 +61,7 @@ durch die aktuellen Werte), **Löschen**. Presets liegen als JSON in `presets/` 
 Beim ersten Start werden 12 Rezepte von fujixweekly.com angelegt (Quelle/Hinweise stehen als Tooltip):
 Fujicolor 100 Industrial, Kodak Gold Max 400 (Expired), Pushed Analog, Appalachian Negative, Kodak Vision3 250D v2,
 1971 Kodak, Nostalgic Americana, California Summer, Reala Ace (X-T5), Kodak Pro 400, Provia Positive, CineStill 800T.
-Gelöschte Start-Presets kommen nicht zurück; `python -m fujisim.presets --reset` legt sie neu an.
+Gelöschte Start-Presets kommen nicht zurück; `uv run python -m fujisim.presets --reset` legt sie neu an.
 CLI: `--preset "Kodak Pro 400"`.
 
 **Apply to all** überträgt alle Einstellungen auf alle geladenen Bilder
@@ -59,8 +69,8 @@ CLI: `--preset "Kodak Pro 400"`.
 
 ## Batch
 ```bash
-python -m fujisim.cli ordner/ -o out/ --recipe rezept.txt
-python -m fujisim.cli foto.ARW --sim "Classic Chrome" --preset preset.json
+uv run python -m fujisim.cli ordner/ -o out/ --recipe rezept.txt
+uv run python -m fujisim.cli foto.ARW --sim "Classic Chrome" --preset preset.json
 ```
 
 ## Kalibrierung gegen echte Fuji-Dateien (Details: `calibration/RESULTS.md`)
@@ -92,3 +102,20 @@ python -m fujisim.cli foto.ARW --sim "Classic Chrome" --preset preset.json
 - Beim Laden ist das Bild sofort (halbe Auflösung) bearbeitbar, die volle Auflösung lädt im Hintergrund nach.
 - Während des Ziehens an Reglern/Zoom wird in reduzierter Qualität gerendert, danach in voller.
 - Pixelarbeit läuft in parallelen numba-Kernen; Export arbeitet kachelweise (geringer Speicherbedarf).
+
+## Neu: Bedienung & Bearbeitung
+Das Panel ist in 7 einklappbare Kategorien gruppiert (Start: alle eingeklappt): **Look (Fuji)**, **Licht & Weißabgleich**, **Farbe**,
+**Detail & Rauschen**, **Effekte**, **Objektiv & Geometrie**, **Lokal & Retusche**.
+- **Rückgängig/Wiederholen** (Strg/Cmd+Z, +Shift): pro Bild, Reglerziehen zählt als ein Schritt.
+- **↑/↓** schalten das zuletzt benutzte Auswahlmenü durch (←/→ wechseln das Bild).
+- **Licht**: Lichter-/Schatten-Regler (lokal, Maske aus unscharfer Helligkeit). **HSL-Mixer** (8 Farbbänder: Farbton/Sättigung/Luminanz).
+- **Weißabgleich**: Pipette (`W`, Größe wählbar), **Auto** (Grau-Welt), Modus „Custom“.
+- **Rauschen**: Farbrauschen (wavelet-basiert, wie darktable „astrophoto denoise“), Helligkeitsrauschen, Hot-Pixel. Export misst das Rauschen global (nicht je Kachel).
+- **Objektiv (manuell)**: Vignettierung, Verzeichnung, Farbsäume. (Keine Lensfun-Datenbank eingebunden.)
+- **Lokal**: Verlaufs-, Radial- und Pinselmasken mit Belichtung/Temperatur/Tint/Sättigung. **Retusche**: Stempel (Heilen/Klonen, `S`).
+  Masken und Stempel gelten pro Bild (nicht in Presets / „Apply to all“).
+- **Filmstreifen**: Sterne (Strg/Cmd+1…5), Pick `P`, Ablehnen `X`, Filter. Mehrfachauswahl + „Auf Auswahl“, Kopieren/Einfügen (Strg/Cmd+Shift+C/V).
+- **Sidecar** `<Bild>.fujisim.json`: Bearbeitung und Bewertung wandern mit dem Bild.
+- **Ansicht**: Vorher/Nachher-Teilung (`\`), Clipping-Warnung (`J`), 100 %-Lupe (`1`), Hell/Dunkel, Tastenkürzel (`F1`).
+- **Export**: Warteschlange (mehrere Aufträge nacheinander, Abbrechen), Dateiname-Vorlage (`{name} {sim} {n} {date}`), Export-Presets, Farbraum sRGB / Display P3 / Adobe RGB mit eingebettetem ICC-Profil.
+- Tests: `uv run python -m unittest discover -s tests -v`

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import effects, flog, grading, kernels
+from . import adjust, denoise, effects, flog, grading, kernels
 from .film import BAND_CENTERS, FILMS, MONO_FILTERS
 from .settings import EditSettings, WB_KELVIN
 
@@ -40,6 +40,7 @@ class Ctx:
     seed: int = 0
     gain: float = 1.0
     ratio: object = None
+    nr_stats: object = None     # feste Rauschwerte fuer Farbrauschreduzierung (Export)
 
     @property
     def long_px(self) -> float:
@@ -65,7 +66,9 @@ SHIFT_STEP_B = 0.08       # Blau-Shift wirkt staerker als Rot (gleiche 7 Rezepte
 
 def wb_gains(s: EditSettings, ratio) -> np.ndarray:
     g = np.ones(3, F32)
-    if s.wb_mode != "Auto":
+    if s.wb_mode == "Custom":
+        g = np.array([s.wb_gain_r, 1.0, s.wb_gain_b], F32)
+    elif s.wb_mode != "Auto":
         if ratio is not None:
             g = g * np.asarray(ratio, F32)
         k = s.wb_kelvin if s.wb_mode == "Kelvin" else WB_KELVIN.get(s.wb_mode, 5500)
@@ -86,9 +89,28 @@ def _parametric_tone(x, look):
     return np.clip(e, 0, 1).astype(F32)
 
 
+def gains_for_neutral(p, use_fuji: bool):
+    """RGB-Gains (Gruen = 1), die die linearen (ProPhoto, vor WB) Werte p grau machen."""
+    M = (flog.PRO_TO_FGC if use_fuji else flog.PRO_TO_SRGB).astype(np.float64)
+    g = np.linalg.solve(M, np.ones(3)) / np.asarray(p, np.float64)
+    return g / g[1]
+
+
+def clarity_eff(c: float) -> float:
+    """Clarity-Stufe -> wirksame Staerke. Gemessen (fujixweekly Clarity-Serie, lokale Kontrastenergie relativ zu 0):
+    +-2 -> 1.05/0.95, +-5 -> 1.17/0.83: leicht konvex, nicht linear."""
+    a = abs(c)
+    return float(np.sign(c)) * (0.019 * a + 0.003 * a * a) / 0.034
+
+
 def margin_px(s: EditSettings, long_px: float) -> int:
     """Wie viele Pixel Kontext um den Ausschnitt noetig sind (fuer Unschaerfe-Effekte)."""
     m = 6
+    if s.cnr > 0 or s.lnr > 0:
+        m = max(m, denoise.margin(max(s.cnr, s.lnr)))
+    if s.highlights or s.shadows:
+        m = max(m, int(0.05 * long_px))
+    m = max(m, adjust.lens_margin(s, long_px))
     if s.halation > 0 or s.bloom > 0:
         m = max(m, int(0.08 * long_px))
     if s.clarity:
@@ -103,12 +125,21 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
     use_fuji = fuji_lut is not None
     long_px = ctx.long_px
 
+    if s.hotpix:
+        lin = adjust.remove_hot_pixels(lin, ctx.z)
+    if s.cnr > 0 or s.lnr > 0:
+        lin = denoise.denoise_chroma(lin, s.cnr, s.cnr_edge, ctx.z, stats=ctx.nr_stats, luma=s.lnr)
+    if adjust.has_lens(s):
+        lin = adjust.lens_correct(lin, s, ctx)
+
     # Belichtung + WB + Farbraum in einer Matrix
     ev = s.exposure + (np.log2(max(ctx.gain, 1e-4)) if s.auto_exposure else 0.0)
     M = flog.PRO_TO_FGC if use_fuji else flog.PRO_TO_SRGB
     M2 = (M * (wb_gains(s, ctx.ratio) * F32(2.0 ** ev))[None, :]).astype(F32)
     x = (lin.reshape(-1, 3) @ M2.T).reshape(h, w, 3)
     np.maximum(x, 0, out=x)
+    if s.masks:
+        x = adjust.apply_masks(x, s, ctx)
     luma_w = flog.LUMA_FGC if use_fuji else flog.LUMA_SRGB
 
     if s.halation > 0 or s.bloom > 0:
@@ -157,6 +188,9 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
             k = k * (1.0 + (s.vibrance / 100.0) * (1.0 - (mx - mn) / np.maximum(mx, 1e-4)))
         e = (yv + (e - yv) * k).astype(F32)
 
+    if s.highlights or s.shadows:
+        e = adjust.tone_recovery(e, s.highlights, s.shadows, long_px)
+
     lift = DR_LIFT.get(s.dynamic_range)
     if lift is not None and not is_mono:
         e = np.clip(e, 0, 1)
@@ -180,6 +214,9 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
 
     # ---- Tonkurve + Color Grading (Display-Raum, nach dem Look) ----
     curves = [s.curve, s.curve_r, s.curve_g, s.curve_b]
+    if adjust.has_hsl(s) and not is_mono:
+        e = adjust.hsl_mix(e, s)
+        y = (np.clip(e, 0, 1) @ LUMA_S).astype(F32)
     do_curve = not all(grading.curve_is_identity(c) for c in curves)
     do_cg = grading.has_grading(s)
     if do_curve or do_cg:
@@ -213,7 +250,7 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
         g_amt *= cell
         cell = 1.0
     out = np.empty((h, w, 3), np.uint8)
-    kernels.k_finish(e, y, yc, ys, enr, out, 0.036 * s.clarity, sharp_amt, min(1.0, 0.07 * s.noise_reduction),
+    kernels.k_finish(e, y, yc, ys, enr, out, 0.036 * clarity_eff(s.clarity), sharp_amt, min(1.0, 0.07 * s.noise_reduction),
                      g_amt, cell, 0.3, int(ctx.seed) & 0x7FFFFFFF, float(ctx.ox), float(ctx.oy),
                      bool(is_mono), bool(s.clarity), bool(use_sharp), bool(use_nr))
     return out

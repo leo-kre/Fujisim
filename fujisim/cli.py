@@ -7,7 +7,8 @@ from dataclasses import fields
 from pathlib import Path
 
 from .film import FILMS
-from .raw_io import RAW_EXT
+from .raw_io import ALL_EXT
+from . import naming
 from .engine import export_file as export_image
 from .settings import EditSettings
 
@@ -17,7 +18,9 @@ def main(argv=None):
     ap.add_argument("inputs", nargs="+", help="RAW-Dateien oder Ordner")
     ap.add_argument("-o", "--out", default=".", help="Ausgabeordner")
     ap.add_argument("--preset", help="Preset-Name (z. B. \"Kodak Pro 400\") oder JSON-Datei")
-    ap.add_argument("--format", default="jpg", choices=["jpg", "png"])
+    ap.add_argument("--format", default="jpg", choices=["jpg", "png", "tif"])
+    ap.add_argument("--colorspace", default="sRGB", choices=["sRGB", "Display P3", "Adobe RGB (1998)"])
+    ap.add_argument("--name", default="{name}_{sim}", help="Dateiname-Vorlage: {name} {sim} {n} {date}")
     ap.add_argument("--quality", type=int, default=95)
     ap.add_argument("--max-edge", type=int, default=0, help="Lange Kante begrenzen (0 = voll)")
     for f in fields(EditSettings):
@@ -48,13 +51,13 @@ def main(argv=None):
 
     files = []
     for p in map(Path, a.inputs):
-        files += sorted(q for q in p.iterdir() if q.suffix.lower() in RAW_EXT) if p.is_dir() else [p]
+        files += sorted(q for q in p.iterdir() if q.suffix.lower() in ALL_EXT) if p.is_dir() else [p]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for i, f in enumerate(files, 1):
-        dst = out / f"{f.stem}_{s.sim.replace(' ', '').replace('.', '')}.{a.format}"
+        dst = out / f"{naming.render(a.name, f, s, i)}.{a.format}"
         print(f"[{i}/{len(files)}] {f.name} -> {dst.name}", flush=True)
-        export_image(str(f), s, str(dst), a.quality, a.max_edge)
+        export_image(str(f), s, str(dst), a.quality, a.max_edge, colorspace=a.colorspace)
 
 
 if __name__ == "__main__":

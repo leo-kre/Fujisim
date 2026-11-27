@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 
-from . import flog, geometry, lut as lutmod, raw_io
+from . import denoise, icc, flog, geometry, lut as lutmod, raw_io
 from .pipeline import Ctx, margin_px, process_region
 from .settings import EditSettings
 
@@ -52,6 +52,7 @@ class ImageSession:
         self.ratio = None
         self.seed = seed_for(path)
         self.gain_info = ""
+        self.nr_stats = None      # nur im Export gesetzt: globale Rauschwerte statt je Kachel
 
     # ---- Laden ----
     @staticmethod
@@ -121,6 +122,86 @@ class ImageSession:
         out *= np.float32(1.0 / 65535.0)
         return out
 
+    def _region_lin(self, s: EditSettings, z: float, xa: int, ya: int, w: int, h: int) -> np.ndarray:
+        if geometry.is_identity(s):
+            return self._extract(z, xa, ya, w, h)
+        sw, sh = self.W * z, self.H * z
+        bbox = geometry.source_bbox(s, sw, sh, z, xa, ya, w, h)
+        src = self._extract(z, *bbox)
+        return geometry.warp(src, s, sw, sh, z, bbox, xa, ya, w, h)
+
+    def _apply_spots(self, lin, s, z, xa, ya, iw, ih):
+        """Retusche: Quelle klonen (ggf. auf Zielfarbe angleichen). Patches werden global geholt -> kachelunabhaengig."""
+        h, w, _ = lin.shape
+        long = max(iw, ih)
+        out = None
+        for sp in s.spots:
+            r = max(sp["r"] * long, 2.0)
+            R = int(math.ceil(r * 1.3))
+            n = 2 * R
+            dx0 = int(round(sp["x"] * iw - R))
+            dy0 = int(round(sp["y"] * ih - R))
+            if dx0 + n <= xa or dx0 >= xa + w or dy0 + n <= ya or dy0 >= ya + h:
+                continue
+            dx0, dy0 = min(max(dx0, 0), max(iw - n, 0)), min(max(dy0, 0), max(ih - n, 0))
+            sx0 = min(max(int(round(sp["sx"] * iw - R)), 0), max(iw - n, 0))
+            sy0 = min(max(int(round(sp["sy"] * ih - R)), 0), max(ih - n, 0))
+            nw, nh = min(n, iw - dx0), min(n, ih - dy0)
+            src = self._region_lin(s, z, sx0, sy0, nw, nh)
+            dst = self._region_lin(s, z, dx0, dy0, nw, nh)
+            yy, xx = np.mgrid[:nh, :nw].astype(np.float32)
+            d = np.hypot(xx + 0.5 - (sp["x"] * iw - dx0), yy + 0.5 - (sp["y"] * ih - dy0)) / r
+            t = np.clip((d - 0.7) / 0.3, 0, 1)
+            alpha = (1 - t * t * (3 - 2 * t))[..., None].astype(np.float32)
+            if sp.get("mode", "heal") == "heal":
+                ring = ((d > 0.9) & (d < 1.25))[..., None]
+                if ring.any():
+                    cnt = ring.sum()
+                    off = ((dst * ring).sum((0, 1)) - (src * ring).sum((0, 1))) / cnt
+                    src = np.maximum(src + off.astype(np.float32), 0)
+            patch = dst + (src - dst) * alpha
+            if out is None:
+                out = lin.copy()
+            ix0, iy0 = max(dx0, xa), max(dy0, ya)
+            ix1, iy1 = min(dx0 + nw, xa + w), min(dy0 + nh, ya + h)
+            if ix1 > ix0 and iy1 > iy0:
+                out[iy0 - ya: iy1 - ya, ix0 - xa: ix1 - xa] = patch[iy0 - dy0: iy1 - dy0, ix0 - dx0: ix1 - dx0]
+        return lin if out is None else out
+
+    def auto_white(self):
+        """Grau-Welt-Schaetzung (lineare Werte vor WB) ohne Ausreisser; None wenn nicht moeglich."""
+        a = self.levels[max(self.levels)].astype(np.float32)[::2, ::2] / 65535.0
+        px = a.reshape(-1, 3)
+        y = px.mean(1)
+        ok = (y > 0.03) & (px.max(1) < 0.95)
+        if ok.sum() < 100:
+            return None
+        px, y = px[ok], y[ok]
+        lo, hi = np.percentile(y, [10, 90])
+        sel = px[(y >= lo) & (y <= hi)]
+        return sel.mean(0)
+
+    def sample_linear(self, s: EditSettings, x: float, y: float, r: int = 4):
+        """Medianwert (linear, vor WB) eines (2r+1)^2-Feldes um (x, y) im Ausgabegitter bei Zoom 1."""
+        ow, oh = self.out_size(s)
+        xa, ya = int(min(max(x - r, 0), ow - 1)), int(min(max(y - r, 0), oh - 1))
+        w, h = min(2 * r + 1, ow - xa), min(2 * r + 1, oh - ya)
+        lin = self._region_lin(s, 1.0, xa, ya, w, h)
+        return np.median(lin.reshape(-1, 3), axis=0)
+
+    def measure_noise(self, s: EditSettings, z: float, iw: int, ih: int, size: int = 768):
+        """Rauschwerte der Farbrauschreduzierung global schaetzen: 3x3 verteilte Stichproben des fertigen Bildes."""
+        if s.cnr <= 0 and s.lnr <= 0:
+            return None
+        tiles = []
+        for fy in (0.2, 0.5, 0.8):
+            for fx in (0.2, 0.5, 0.8):
+                w, h = min(size, iw), min(size, ih)
+                xa = int(min(max(fx * iw - w / 2, 0), iw - w)) // 32 * 32
+                ya = int(min(max(fy * ih - h / 2, 0), ih - h)) // 32 * 32
+                tiles.append(self._region_lin(s, z, xa, ya, min(w, iw - xa), min(h, ih - ya)))
+        return denoise.noise_stats(tiles, s.cnr, s.cnr_edge, z, s.lnr)
+
     # ---- Rendern ----
     def out_size(self, s: EditSettings) -> tuple[int, int]:
         """Groesse des bearbeiteten Bildes (nach Drehen/Zuschnitt) bei Zoom 1."""
@@ -135,15 +216,13 @@ class ImageSession:
         cw, ch = min(cw, iw - X0), min(ch, ih - Y0)
         m = margin_px(s, max(Wz, Hz))
         xa, ya = max(0, X0 - m), max(0, Y0 - m)
+        if s.cnr > 0 or s.lnr > 0:       # Kachelursprung auf festes Raster -> identische Skalenzerlegung in allen Kacheln
+            xa, ya = xa // 32 * 32, ya // 32 * 32
         xb, yb = min(iw, X0 + cw + m), min(ih, Y0 + ch + m)
-        ctx = Ctx(z, iw, ih, xa, ya, self.seed, self.gain, self.ratio)
-        if geometry.is_identity(s):
-            lin = self._extract(z, xa, ya, xb - xa, yb - ya)
-        else:
-            sw, sh = self.W * z, self.H * z
-            bbox = geometry.source_bbox(s, sw, sh, z, xa, ya, xb - xa, yb - ya)
-            src = self._extract(z, *bbox)
-            lin = geometry.warp(src, s, sw, sh, z, bbox, xa, ya, xb - xa, yb - ya)
+        ctx = Ctx(z, iw, ih, xa, ya, self.seed, self.gain, self.ratio, self.nr_stats)
+        lin = self._region_lin(s, z, xa, ya, xb - xa, yb - ya)
+        if s.spots:
+            lin = self._apply_spots(lin, s, z, xa, ya, iw, ih)
         out = process_region(lin, s, ctx, flog.official_lut(s.sim), get_lut(s.lut_path))
         return out[Y0 - ya: Y0 - ya + ch, X0 - xa: X0 - xa + cw]
 
@@ -169,7 +248,7 @@ def resize_zoom(ow: int, oh: int, resize) -> float:
 
 
 def export_file(path: str, s: EditSettings, out_path: str, quality: int = 95, max_edge: int = 0,
-                tile: int = 1024, resize=None, no_upscale: bool = True) -> None:
+                tile: int = 1024, resize=None, no_upscale: bool = True, colorspace: str = "sRGB") -> None:
     """Voller Export, kachelweise. Haelt nur dieses eine Bild. Zuschnitt/Drehung stecken in `s`."""
     sess = ImageSession(path)
     rgb, sess.ratio = raw_io._decode(path, half=False)
@@ -186,20 +265,21 @@ def export_file(path: str, s: EditSettings, out_path: str, quality: int = 95, ma
     if z < 1.0:
         sess._build(0)
     iw, ih = max(1, int(round(ow * z))), max(1, int(round(oh * z)))
+    sess.nr_stats = sess.measure_noise(s, z, iw, ih)
     out = np.empty((ih, iw, 3), np.uint8)
     for y in range(0, ih, tile):
         th = min(tile, ih - y)
-        out[y:y + th] = sess.render(s, z, 0, y, iw, th)
+        out[y:y + th] = icc.convert_u8(sess.render(s, z, 0, y, iw, th), colorspace)
     del sess, rgb
     img = Image.fromarray(out)
     low = out_path.lower()
     if low.endswith((".jpg", ".jpeg")):
         exif = raw_io.read_exif(path)
-        kw = {"quality": quality, "subsampling": 0, "optimize": True}
+        kw = {"quality": quality, "subsampling": 0, "optimize": True, "icc_profile": icc.profile_bytes(colorspace)}
         if exif:
             kw["exif"] = exif
         img.save(out_path, "JPEG", **kw)
     elif low.endswith((".tif", ".tiff")):
-        img.save(out_path, compression="tiff_lzw")
+        img.save(out_path, compression="tiff_lzw", icc_profile=icc.profile_bytes(colorspace))
     else:
-        img.save(out_path)
+        img.save(out_path, icc_profile=icc.profile_bytes(colorspace))

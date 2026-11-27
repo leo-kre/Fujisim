@@ -88,3 +88,26 @@ dann jedes Rezept mit unserer Pipeline gerechnet (ohne Clarity/Grain/Sharpness) 
 **Grenzen:** Alle Konstanten (Kelvin-Exponent, Blau-Schritt, DR400-Tabelle) sind an **einer Aufnahme** mit 7 Rezepten angepasst (3-5 Freiheitsgrade, in-sample). Mit frei gefittetem WB laege der dE bei 4-6, der WB bleibt also die groesste Restabweichung.
 Die Einzelfits der freien WB-Gains (R/B) lassen sich nicht zu einem Modell verdichten (B-Shift im Datensatz nur -3..-9, kollinear). Der R-Shift ist praktisch nicht bestimmbar. Auto-WB der Kamera gegen unsere as-shot-Annahme ist nicht gemessen (Szene war sonnig, ~Tageslicht).
 Weitere Szenen mit Rezepten auf Basis anderer Sims (Classic Chrome, Reala Ace, Classic Neg.) fehlen noch.
+
+
+## Fujifilm-Learning-Centre-Bilder (gleiche Szene, 8 Sims; Nov 2026)
+Quelle: [Get to grips with Film Simulation modes](https://www.fujifilm-x.com/en-gb/learning-centre/get-to-grips-with-film-simulation-modes/)
+(DSCF5061-5067, 5078; 862x862, JPEG; Bilder nicht eingecheckt). Methode wie beim 20-Sims-Bild, aber mit exakter Inversion:
+Provia-Kachel -> per-Pixel-Newton ueber unser Provia-Modell -> Szene (Methodenboden **dE00 0.04**) -> jede andere Sim vorwaerts -> Vergleich (sigma 3, Median dE00).
+Skript: `calibration/fuji_learning_centre.py`.
+
+| Sim | dE00 (Median) | dL (wir - Ref) | Chroma (wir - Ref) | bester Saettigungsfaktor -> dE |
+|---|---|---|---|---|
+| Velvia | 1.40 | -0.8 | -1.7 | x1.125 -> 0.94 |
+| Astia | 1.40 | -1.0 | -1.2 | x1.125 -> 1.07 |
+| Classic Chrome | 2.54 | +1.5 | -2.0 | x1.125 -> 2.45 |
+| Pro Neg. Hi | 2.12 | -0.3 | -2.3 | x1.150 -> 1.54 |
+| Pro Neg. Std | 1.39 | -1.1 | -0.5 | x1.100 -> 1.22 |
+| Eterna | 1.03 | -0.2 | -0.2 | x1.075 -> 0.80 |
+| Classic Neg. | 1.31 | +0.7 | +0.4 | x1.000 -> 1.31 |
+
+**Befund:** Alle Sims liegen bei dE00 1.0-2.5 (eine tungstenbeleuchtete Szene). Auffaellig ist der **einheitliche Saettigungsrest** (+7..+15 %), nur Classic Neg. nicht.
+Er ist mit dem Provia-Modell verwechselbar: war unser Provia ca. 10 % zu gesaettigt, ist die abgeleitete Szene zu blass und *alle* anderen Sims kommen zu blass heraus.
+Mit einer Szene und einer Basissim nicht trennbar -> **keine Aenderung am Modell**. Zum Klaeren fehlt eine Provia-Messung gegen ein Kamera-JPEG mit RAW (nur 1 Provia-Paar in `refs/xt2`) oder eine zweite Szene.
+**Nicht verwertbar:** Dominey-Artikel (nur qualitativ, Lightroom-Profile), ephotozine (HTTP 403), Comparator-Seite (Bilder nicht extrahierbar), Instagram-ColorChecker-Raster (12 Kacheln ohne Beschriftung/Reihenfolge).
+

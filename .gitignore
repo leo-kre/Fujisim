@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+*.nbi
+*.nbc
+.DS_Store

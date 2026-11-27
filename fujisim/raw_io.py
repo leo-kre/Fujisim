@@ -6,9 +6,57 @@ import os
 
 import numpy as np
 import rawpy
-from PIL import Image
+from PIL import Image, ImageOps
 
-RAW_EXT = {".arw", ".srf", ".sr2", ".dng", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2"}
+RAW_EXT = {".arw", ".srf", ".sr2", ".dng", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2", ".pef", ".srw", ".raw", ".3fr", ".erf", ".kdc", ".mrw", ".x3f"}
+IMG_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"}
+try:                                         # HEIC/HEIF nur, wenn pillow-heif installiert ist
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+    IMG_EXT |= {".heic", ".heif"}
+except Exception:  # noqa: BLE001
+    pass
+ALL_EXT = RAW_EXT | IMG_EXT
+
+
+def is_raw(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in RAW_EXT
+
+
+def _open_srgb(path: str) -> Image.Image:
+    """Normales Bild -> sRGB-RGB (Orientierung angewendet, eingebettetes Profil nach sRGB umgerechnet)."""
+    im = Image.open(path)
+    im = ImageOps.exif_transpose(im)
+    icc = im.info.get("icc_profile")
+    if im.mode in ("I;16", "I;16B", "I;16L", "I"):
+        im = Image.fromarray((np.asarray(im, np.float32) / 256.0).clip(0, 255).astype(np.uint8))
+    if icc:
+        try:
+            from PIL import ImageCms
+            src = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+            if "sRGB" not in ImageCms.getProfileDescription(src):
+                im = ImageCms.profileToProfile(im.convert("RGB"), src, ImageCms.createProfile("sRGB"), outputMode="RGB")
+        except Exception:  # noqa: BLE001
+            pass
+    if im.mode in ("RGBA", "LA", "P"):
+        bg = Image.new("RGB", im.size, (255, 255, 255))
+        im = im.convert("RGBA")
+        bg.paste(im, mask=im.split()[3])
+        return bg
+    return im.convert("RGB")
+
+
+def _decode_image(path: str, half: bool):
+    """JPEG/PNG/TIFF/... -> linear ProPhoto uint16 (wie die RAW-Entwicklung); Gamma wird entfernt."""
+    from . import flog
+    im = _open_srgb(path)
+    if half:
+        im = im.reduce(2)
+    c = np.asarray(im, np.float32) / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
+    pro = lin.reshape(-1, 3) @ np.linalg.inv(flog.PRO_TO_SRGB).T.astype(np.float32)
+    rgb = np.clip(pro.reshape(lin.shape) * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
+    return rgb, np.ones(3, np.float32)
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
@@ -26,6 +74,8 @@ def _wb_ratio(raw) -> np.ndarray:
 
 
 def _decode(path: str, half: bool):
+    if not is_raw(path):
+        return _decode_image(path, half)
     with rawpy.imread(path) as raw:
         ratio = _wb_ratio(raw)
         rgb = raw.postprocess(
@@ -78,6 +128,13 @@ def load_full(path: str):
 
 def read_exif(path: str):
     """EXIF aus dem eingebetteten JPEG, Orientation auf 1 gesetzt."""
+    if not is_raw(path):
+        try:
+            exif = Image.open(path).getexif()
+            exif[0x0112] = 1
+            return exif.tobytes()
+        except Exception:  # noqa: BLE001
+            return None
     try:
         with rawpy.imread(path) as raw:
             thumb = raw.extract_thumb()
@@ -91,7 +148,16 @@ def read_exif(path: str):
 
 
 def thumb_bytes(path: str):
-    """Eingebettetes JPEG der RAW (schnell, fuer den Filmstreifen) oder None."""
+    """Eingebettetes JPEG der RAW (schnell, fuer den Filmstreifen) oder None; bei normalen Bildern eine kleine Vorschau."""
+    if not is_raw(path):
+        try:
+            im = _open_srgb(path)
+            im.thumbnail((400, 270))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=88)
+            return buf.getvalue()
+        except Exception:  # noqa: BLE001
+            return None
     try:
         with rawpy.imread(path) as raw:
             t = raw.extract_thumb()
@@ -117,6 +183,8 @@ CAMERA_K = {"FUJIFILM": (1.12, 200), "SONY": (1.04, 100)}
 
 def camera_gain(path: str):
     """-> (gain, Beschreibung) oder (None, '') wenn Kamera/ISO unbekannt (dann Auto-Gain)."""
+    if not is_raw(path):
+        return 1.0, "Bild (kein RAW)"
     try:
         with rawpy.imread(path) as raw:
             t = raw.extract_thumb()

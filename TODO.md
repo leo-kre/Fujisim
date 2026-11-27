@@ -1,0 +1,5 @@
+- [x] Make seperate pages for Base, Emulation, Effects. Create a tab bar in the editor pane with three symbols which then reveal the relevant effects
+- [x] Add the following recipes from fujixweekly: 1) https://fujixweekly.com/2020/06/09/fujifilm-x100v-film-simulation-recipe-fujicolor-superia-100/ 2) https://fujixweekly.com/2021/05/16/fujifilm-x100v-x-trans-iv-film-simulation-recipe-fujicolor-pro-400h/ 3) https://fujixweekly.com/2021/05/16/fujifilm-x100v-x-trans-iv-film-simulation-recipe-fujicolor-pro-400h/
+- [x] Add this recipe: https://filmsimrecipes.com/project/classic-cuban-neg/
+- [x] Cleanup the presets. Remove ones with similar settings (rather keep those imitating real film stocks instead of custom ones like "summer candy" or so)
+- [ ] Add "v" as a shortcut for "Vorher"

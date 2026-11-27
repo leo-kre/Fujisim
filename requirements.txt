@@ -1,5 +1,0 @@
-numpy
-scipy
-rawpy
-pillow
-PySide6
