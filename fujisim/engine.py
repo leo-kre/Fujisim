@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 
@@ -19,6 +20,7 @@ from .pipeline import Ctx, margin_px, process_region
 from .settings import EditSettings
 
 _lut_cache: dict[str, lutmod.Lut] = {}
+_lut_cache_lock = threading.Lock()
 _pool = ThreadPoolExecutor(3)
 BILINEAR = Image.Resampling.BILINEAR
 
@@ -26,9 +28,10 @@ BILINEAR = Image.Resampling.BILINEAR
 def get_lut(path: str):
     if not path:
         return None
-    if path not in _lut_cache:
-        _lut_cache[path] = lutmod.load_cube(path)
-    return _lut_cache[path]
+    with _lut_cache_lock:
+        if path not in _lut_cache:
+            _lut_cache[path] = lutmod.load_cube(path)
+        return _lut_cache[path]
 
 
 def seed_for(path: str) -> int:
@@ -52,7 +55,8 @@ class ImageSession:
         self.ratio = None
         self.seed = seed_for(path)
         self.gain_info = ""
-        self.nr_stats = None      # nur im Export gesetzt: globale Rauschwerte statt je Kachel
+        self.nr_stats = None       # global ueber 3x3 Stichproben gemessen (_ensure_nr_stats) -> Vorschau und Export gleich
+        self._nr_key = None
 
     # ---- Laden ----
     @staticmethod
@@ -202,6 +206,18 @@ class ImageSession:
                 tiles.append(self._region_lin(s, z, xa, ya, min(w, iw - xa), min(h, ih - ya)))
         return denoise.noise_stats(tiles, s.cnr, s.cnr_edge, z, s.lnr)
 
+    def _ensure_nr_stats(self, s: EditSettings, z: float, iw: int, ih: int) -> None:
+        """Haelt self.nr_stats aktuell: dieselbe global gemessene Schwelle fuer Vorschau UND Export,
+        statt (wie frueher) in der Vorschau je Kachel neu und im Export einmal global zu schaetzen."""
+        if s.cnr <= 0 and s.lnr <= 0:
+            self.nr_stats, self._nr_key = None, None
+            return
+        key = (round(z, 4), s.cnr, s.cnr_edge, s.lnr, s.hotpix, s.angle, s.rot90, s.flip_h, s.flip_v,
+               round(s.crop_x, 6), round(s.crop_y, 6), round(s.crop_w, 6), round(s.crop_h, 6))
+        if key != self._nr_key:
+            self.nr_stats = self.measure_noise(s, z, iw, ih)
+            self._nr_key = key
+
     # ---- Rendern ----
     def out_size(self, s: EditSettings) -> tuple[int, int]:
         """Groesse des bearbeiteten Bildes (nach Drehen/Zuschnitt) bei Zoom 1."""
@@ -214,6 +230,7 @@ class ImageSession:
         iw, ih = max(1, int(round(Wz))), max(1, int(round(Hz)))
         X0, Y0 = max(0, X0), max(0, Y0)
         cw, ch = min(cw, iw - X0), min(ch, ih - Y0)
+        self._ensure_nr_stats(s, z, iw, ih)
         m = margin_px(s, max(Wz, Hz))
         xa, ya = max(0, X0 - m), max(0, Y0 - m)
         if s.cnr > 0 or s.lnr > 0:       # Kachelursprung auf festes Raster -> identische Skalenzerlegung in allen Kacheln
@@ -265,7 +282,6 @@ def export_file(path: str, s: EditSettings, out_path: str, quality: int = 95, ma
     if z < 1.0:
         sess._build(0)
     iw, ih = max(1, int(round(ow * z))), max(1, int(round(oh * z)))
-    sess.nr_stats = sess.measure_noise(s, z, iw, ih)
     out = np.empty((ih, iw, 3), np.uint8)
     for y in range(0, ih, tile):
         th = min(tile, ih - y)

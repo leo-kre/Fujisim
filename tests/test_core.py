@@ -1,14 +1,16 @@
 """Kerntests (ohne GUI): python -m unittest discover -s tests -v"""
 import io
 import json
+import tempfile
 import unittest
 from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from fujisim import adjust, denoise, icc, naming, pipeline
-from fujisim.engine import ImageSession
+from fujisim import adjust, denoise, icc, naming, pipeline, raw_io
+from fujisim.engine import ImageSession, export_file
 from fujisim.pipeline import Ctx
 from fujisim.settings import EditSettings
 
@@ -140,6 +142,52 @@ class ClarityTests(unittest.TestCase):
         e0 = energy(0)
         for c, target in ((5, 1.17), (2, 1.05), (-2, 0.95), (-5, 0.83)):
             self.assertAlmostEqual(energy(c) / e0, target, delta=0.025)
+
+
+class ParityTests(unittest.TestCase):
+    """Die eine Garantie, die zaehlt: bei Zoom 1 (100%) sehen Vorschau und Export exakt gleich aus."""
+
+    @staticmethod
+    def _session_from_png(path: str) -> ImageSession:
+        sess = ImageSession(path)
+        rgb, sess.ratio = raw_io._decode(path, half=False)
+        sess.W, sess.H = rgb.shape[1], rgb.shape[0]
+        sess.levels = {0: rgb}
+        return sess
+
+    def test_preview_matches_export_at_full_zoom(self):
+        from PIL import Image
+        rng = np.random.default_rng(4)
+        arr = (rng.random((96, 128, 3)) * 255).astype(np.uint8)
+        es = EditSettings(sim="Classic Chrome", grain_effect="Strong", grain_size="Large",
+                          clarity=2.0, noise_reduction=2.0, cnr=0.3, lnr=0.2, auto_exposure=False)
+        with tempfile.TemporaryDirectory() as d:
+            src, out = str(Path(d) / "t.png"), str(Path(d) / "out.png")
+            Image.fromarray(arr).save(src)
+            sess = self._session_from_png(src)
+            preview = sess.render(es, 1.0, 0, 0, sess.W, sess.H)
+            export_file(src, es, out, resize=None, colorspace="sRGB")
+            exported = np.array(Image.open(out).convert("RGB"))
+        self.assertLessEqual(np.abs(preview.astype(int) - exported.astype(int)).max(), 1)
+
+    def test_export_file_bytes_match_render_array_via_icc(self):
+        from PIL import Image, ImageCms
+        rng = np.random.default_rng(5)
+        arr = (rng.random((64, 80, 3)) * 255).astype(np.uint8)
+        es = EditSettings(sim="Provia", auto_exposure=False)
+        with tempfile.TemporaryDirectory() as d:
+            src, out = str(Path(d) / "t2.png"), str(Path(d) / "out2.jpg")
+            Image.fromarray(arr).save(src)
+            sess = self._session_from_png(src)
+            preview = sess.render(es, 1.0, 0, 0, sess.W, sess.H)
+            export_file(src, es, out, resize=None, colorspace="sRGB", quality=100)
+            exported_img = Image.open(out)
+            profile_bytes = exported_img.info.get("icc_profile")
+            self.assertIsNotNone(profile_bytes)
+            srgb = ImageCms.createProfile("sRGB")
+            embedded = ImageCms.ImageCmsProfile(io.BytesIO(profile_bytes))
+            corrected = np.array(ImageCms.profileToProfile(exported_img.convert("RGB"), embedded, srgb, outputMode="RGB"))
+        self.assertLessEqual(np.abs(preview.astype(int) - corrected.astype(int)).max(), 3)
 
 
 class NamingTests(unittest.TestCase):

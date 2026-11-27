@@ -15,7 +15,8 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QBuffer, QEvent, QPoint, QPointF, QRect, QSettings, QObject, QRectF, QSize, QRunnable, Qt, QThread, QThreadPool, QTimer, Signal
 from PySide6.QtGui import (QAction, QBrush, QConicalGradient, QCursor, QColorSpace, QFont, QKeySequence, QPen, QPolygonF,
-                           QRadialGradient, QShortcut, QColor, QIcon, QImage, QImageReader, QPainter, QPalette, QPixmap)
+                           QRadialGradient, QShortcut, QColor, QIcon, QImage, QImageReader, QPainter, QPalette, QPixmap,
+                           QSurfaceFormat)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
     QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressDialog,
@@ -68,7 +69,7 @@ def to_qimage(arr: np.ndarray) -> QImage:
     arr = np.ascontiguousarray(arr)
     h, w, _ = arr.shape
     img = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()
-    img.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))   # sonst deutet macOS die Werte im Monitorprofil -> Editor != Export
+    img.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
     return img
 
 
@@ -3270,6 +3271,11 @@ def apply_theme(app, dark: bool):
 
 
 def main():
+    # Ohne dies rendert macOS den Framebuffer im (meist weiteren) Monitor-Farbraum (z.B. Display P3)
+    # statt ihn von sRGB umzurechnen -> Editor-Vorschau wirkt deutlich satter als der exportierte sRGB-JPEG.
+    fmt = QSurfaceFormat()
+    fmt.setColorSpace(QSurfaceFormat.ColorSpace.sRGBColorSpace)
+    QSurfaceFormat.setDefaultFormat(fmt)
     app = QApplication(sys.argv)
     if os.environ.get("FUJISIM_DEBUG"):
         _setup_debug()

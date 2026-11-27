@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -109,6 +110,7 @@ DERIVED = {"Pro Neg. Hi": "Pro Neg. Std", "Nostalgic Neg.": "Reala Ace"}
 
 _CONFIG = Path.home() / ".fujisim.json"
 _cache: dict[str, lutmod.Lut] = {}
+_cache_lock = threading.Lock()
 
 
 def lut_dir() -> Path:
@@ -131,7 +133,8 @@ def set_lut_dir(path: str) -> None:
         cfg = {}
     cfg["lut_dir"] = path
     _CONFIG.write_text(json.dumps(cfg))
-    _cache.clear()
+    with _cache_lock:
+        _cache.clear()
 
 
 def official_lut(sim: str):
@@ -145,9 +148,10 @@ def official_lut(sim: str):
             p = matches[0] if matches else p
         if p.exists():
             key = str(p)
-            if key not in _cache:
-                _cache[key] = lutmod.load_cube(key)
-            return _cache[key]
+            with _cache_lock:
+                if key not in _cache:
+                    _cache[key] = lutmod.load_cube(key)
+                return _cache[key]
     return None
 
 
