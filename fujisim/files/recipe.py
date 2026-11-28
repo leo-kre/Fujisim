@@ -4,8 +4,8 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
-from .film import FILMS
-from .settings import EditSettings, WB_KELVIN, WB_MODES
+from ..core.looks import FILMS
+from ..core.settings import EditSettings
 
 
 def _norm(s: str) -> str:
@@ -118,8 +118,9 @@ def parse_recipe(text: str):
                 mode = "Incandescent"
             elif "fluor" in vl:
                 mode = "Fluorescent 1"
-                if "3" in vl or "cool" in vl: mode = "Fluorescent 3"
-                elif "2" in vl or "warm" in vl: mode = "Fluorescent 2"
+                n = re.search(r"fluor\w*\s*([123])", vl)        # Ziffer nur direkt hinter "Fluorescent" (nicht aus den Shifts)
+                if (n and n.group(1) == "3") or (not n and "cool" in vl): mode = "Fluorescent 3"
+                elif (n and n.group(1) == "2") or (not n and "warm" in vl): mode = "Fluorescent 2"
             out["wb_mode"] = mode
             r = re.search(r"([+-]?\d+)\s*red", vl); b = re.search(r"([+-]?\d+)\s*blue", vl)
             out["wb_shift_r"] = float(r.group(1)) if r else 0.0

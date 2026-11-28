@@ -6,11 +6,11 @@ import sys
 from dataclasses import fields
 from pathlib import Path
 
-from .film import FILMS
-from .raw_io import ALL_EXT
-from . import naming
-from .engine import export_file as export_image
-from .settings import EditSettings
+from .core.looks import FILMS
+from .core.raw_io import ALL_EXT
+from .files.export import export_file as export_image
+from .core.settings import EditSettings
+from .files import naming
 
 
 def main(argv=None):
@@ -32,11 +32,11 @@ def main(argv=None):
     ap.add_argument("--recipe", help="Fuji-Rezept als Textdatei (Film Simulation: ..., Highlight: +1, ...)")
     a = ap.parse_args(argv)
 
-    from . import presets
+    from .files import presets
     presets.install_defaults()
     s = presets.load_settings(a.preset) if a.preset else EditSettings()
     if a.recipe:
-        from .recipe import apply_recipe
+        from .files.recipe import apply_recipe
         s, _, unknown = apply_recipe(s, Path(a.recipe).read_text())
         for u in unknown:
             print(f"Rezept: Zeile nicht erkannt: {u!r}", file=sys.stderr)

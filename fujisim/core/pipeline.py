@@ -9,9 +9,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import adjust, denoise, effects, flog, grading, kernels
-from .film import BAND_CENTERS, FILMS, MONO_FILTERS
+from . import color, luts
+from .looks import BAND_CENTERS, FILMS, MONO_FILTERS
 from .settings import EditSettings, WB_KELVIN
+from .stages import denoise, effects, grading, local
 
 F32 = np.float32
 # Grain, gemessen an X-T5/X-T30-JPEGs (100%-Ausschnitte): Korn-Std in 8-bit-Stufen Weak ~2.0, Strong ~5.5 bei
@@ -26,7 +27,6 @@ DR_KNEE = 0.5
 # dem Modell um bis zu +12 % des Displaywerts (Luma-Rest bei e=0.08/0.25/0.42/0.58/0.75/0.92: +8/+11/+12/+8/+3.5/+1.6 %).
 # DR200 zeigte keinen Rest (Nostalgic Americana) -> keine Anhebung.
 DR_LIFT = {"DR400": ([0.0, 0.08, 0.25, 0.42, 0.58, 0.75, 0.92, 1.0], [0.043, 0.07, 0.091, 0.102, 0.071, 0.030, 0.014, 0.0])}
-LUMA_S = np.array([0.2126, 0.7152, 0.0722], F32)
 _NEUTRAL_BANDS = np.zeros((3, 8))
 
 
@@ -72,7 +72,7 @@ def wb_gains(s: EditSettings, ratio) -> np.ndarray:
         if ratio is not None:
             g = g * np.asarray(ratio, F32)
         k = s.wb_kelvin if s.wb_mode == "Kelvin" else WB_KELVIN.get(s.wb_mode, 5500)
-        g = g * np.power(flog.kelvin_gains(k), KELVIN_STRENGTH).astype(F32)
+        g = g * np.power(color.kelvin_gains(k), KELVIN_STRENGTH).astype(F32)
     return g * np.array([2 ** (SHIFT_STEP_R * s.wb_shift_r), 1.0, 2 ** (SHIFT_STEP_B * s.wb_shift_b)], F32)
 
 
@@ -91,7 +91,7 @@ def _parametric_tone(x, look):
 
 def gains_for_neutral(p, use_fuji: bool):
     """RGB-Gains (Gruen = 1), die die linearen (ProPhoto, vor WB) Werte p grau machen."""
-    M = (flog.PRO_TO_FGC if use_fuji else flog.PRO_TO_SRGB).astype(np.float64)
+    M = (color.PRO_TO_FGC if use_fuji else color.PRO_TO_SRGB).astype(np.float64)
     g = np.linalg.solve(M, np.ones(3)) / np.asarray(p, np.float64)
     return g / g[1]
 
@@ -110,7 +110,7 @@ def margin_px(s: EditSettings, long_px: float) -> int:
         m = max(m, denoise.margin(max(s.cnr, s.lnr)))
     if s.highlights or s.shadows:
         m = max(m, int(0.05 * long_px))
-    m = max(m, adjust.lens_margin(s, long_px))
+    m = max(m, local.lens_margin(s, long_px))
     if s.halation > 0 or s.bloom > 0:
         m = max(m, int(0.08 * long_px))
     if s.clarity:
@@ -120,27 +120,28 @@ def margin_px(s: EditSettings, long_px: float) -> int:
 
 def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, custom_lut=None) -> np.ndarray:
     """lin: float32 (h,w,3) linear ProPhoto im Ausgabemassstab. -> uint8 (h,w,3)."""
+    from . import kernels          # numba erst beim ersten Rendern laden
     h, w, _ = lin.shape
     look = FILMS.get(s.sim, FILMS["Neutral"]).scaled(s.intensity)
     use_fuji = fuji_lut is not None
     long_px = ctx.long_px
 
     if s.hotpix:
-        lin = adjust.remove_hot_pixels(lin, ctx.z)
+        lin = local.remove_hot_pixels(lin, ctx.z)
     if s.cnr > 0 or s.lnr > 0:
         lin = denoise.denoise_chroma(lin, s.cnr, s.cnr_edge, ctx.z, stats=ctx.nr_stats, luma=s.lnr)
-    if adjust.has_lens(s):
-        lin = adjust.lens_correct(lin, s, ctx)
+    if local.has_lens(s):
+        lin = local.lens_correct(lin, s, ctx)
 
     # Belichtung + WB + Farbraum in einer Matrix
     ev = s.exposure + (np.log2(max(ctx.gain, 1e-4)) if s.auto_exposure else 0.0)
-    M = flog.PRO_TO_FGC if use_fuji else flog.PRO_TO_SRGB
+    M = color.PRO_TO_FGC if use_fuji else color.PRO_TO_SRGB
     M2 = (M * (wb_gains(s, ctx.ratio) * F32(2.0 ** ev))[None, :]).astype(F32)
     x = (lin.reshape(-1, 3) @ M2.T).reshape(h, w, 3)
     np.maximum(x, 0, out=x)
     if s.masks:
-        x = adjust.apply_masks(x, s, ctx)
-    luma_w = flog.LUMA_FGC if use_fuji else flog.LUMA_SRGB
+        x = local.apply_masks(x, s, ctx)
+    luma_w = color.LUMA_FGC if use_fuji else color.LUMA_SRGB
 
     if s.halation > 0 or s.bloom > 0:
         x = effects.halation_bloom(x, luma_w, s.halation, s.bloom, long_px)
@@ -159,11 +160,11 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
         kernels.k_lut_look(np.ascontiguousarray(x), fuji_lut.table, fuji_lut.dmin.astype(np.float64),
                            ((fuji_lut.size - 1) / np.maximum(fuji_lut.dmax - fuji_lut.dmin, 1e-6)).astype(np.float64),
                            DR_KNEE, r, e)
-        corr = flog.official_correction(s.sim)
+        corr = luts.official_correction(s.sim)
         if corr is not None:     # gelernte Differenz LUT -> Kamera-JPEG (Foto- statt Video-Rendering)
             kernels.k_corr(e, corr, 1.0)
         if s.intensity < 1.0:
-            xs = x @ (flog.PRO_TO_SRGB @ np.linalg.inv(flog.PRO_TO_FGC)).T.astype(F32)
+            xs = x @ (color.PRO_TO_SRGB @ np.linalg.inv(color.PRO_TO_FGC)).T.astype(F32)
             neutral = _parametric_tone(xs, FILMS["Neutral"])
             e = neutral + (e - neutral) * F32(s.intensity)
         bands, sat_base, do_tints = None, 1.0, False
@@ -181,7 +182,7 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
         e = ((np.clip(e, 0, 1) - bp) / max(wp - bp, 0.2)).astype(F32)
     if (s.saturation or s.vibrance) and not is_mono:
         e = np.clip(e, 0, 1)
-        yv = (e @ LUMA_S)[..., None]
+        yv = (e @ color.LUMA)[..., None]
         k = np.full(e.shape[:2] + (1,), 1.0 + s.saturation / 100.0, F32)
         if s.vibrance:
             mx, mn = e.max(-1, keepdims=True), e.min(-1, keepdims=True)
@@ -189,7 +190,7 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
         e = (yv + (e - yv) * k).astype(F32)
 
     if s.highlights or s.shadows:
-        e = adjust.tone_recovery(e, s.highlights, s.shadows, long_px)
+        e = local.tone_recovery(e, s.highlights, s.shadows, long_px)
 
     lift = DR_LIFT.get(s.dynamic_range)
     if lift is not None and not is_mono:
@@ -214,9 +215,9 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
 
     # ---- Tonkurve + Color Grading (Display-Raum, nach dem Look) ----
     curves = [s.curve, s.curve_r, s.curve_g, s.curve_b]
-    if adjust.has_hsl(s) and not is_mono:
-        e = adjust.hsl_mix(e, s)
-        y = (np.clip(e, 0, 1) @ LUMA_S).astype(F32)
+    if local.has_hsl(s) and not is_mono:
+        e = local.hsl_mix(e, s)
+        y = (np.clip(e, 0, 1) @ color.LUMA).astype(F32)
     do_curve = not all(grading.curve_is_identity(c) for c in curves)
     do_cg = grading.has_grading(s)
     if do_curve or do_cg:
@@ -224,13 +225,12 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
             e = grading.apply_curves(e, *curves)
         if do_cg:
             e = grading.color_grade(e, s)
-        y = (np.clip(e, 0, 1) @ LUMA_S).astype(F32)
+        y = (np.clip(e, 0, 1) @ color.LUMA).astype(F32)
 
     # ---- eigene LUT (Zusatz) ----
     if custom_lut is not None and s.lut_strength > 0:
-        from . import lut as lutmod
         ec = np.clip(e, 0, 1)
-        e = ec + (lutmod.apply(custom_lut, ec) - ec) * F32(s.lut_strength)
+        e = ec + (luts.apply(custom_lut, ec) - ec) * F32(s.lut_strength)
 
     # ---- Clarity / Sharpness / NR / Grain ----
     dummy2 = np.zeros((1, 1), F32)

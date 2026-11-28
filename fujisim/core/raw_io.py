@@ -8,6 +8,8 @@ import numpy as np
 import rawpy
 from PIL import Image, ImageOps
 
+from . import color
+
 RAW_EXT = {".arw", ".srf", ".sr2", ".dng", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2", ".pef", ".srw", ".raw", ".3fr", ".erf", ".kdc", ".mrw", ".x3f"}
 IMG_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"}
 try:                                         # HEIC/HEIF nur, wenn pillow-heif installiert ist
@@ -48,16 +50,14 @@ def _open_srgb(path: str) -> Image.Image:
 
 def _decode_image(path: str, half: bool):
     """JPEG/PNG/TIFF/... -> linear ProPhoto uint16 (wie die RAW-Entwicklung); Gamma wird entfernt."""
-    from . import flog
     im = _open_srgb(path)
     if half:
         im = im.reduce(2)
     c = np.asarray(im, np.float32) / 255.0
     lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).astype(np.float32)
-    pro = lin.reshape(-1, 3) @ np.linalg.inv(flog.PRO_TO_SRGB).T.astype(np.float32)
+    pro = lin.reshape(-1, 3) @ np.linalg.inv(color.PRO_TO_SRGB).T.astype(np.float32)
     rgb = np.clip(pro.reshape(lin.shape) * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
     return rgb, np.ones(3, np.float32)
-LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
 def _wb_ratio(raw) -> np.ndarray:
@@ -89,41 +89,15 @@ def _decode(path: str, half: bool):
     return rgb, ratio
 
 
-def _resize_u16(rgb: np.ndarray, long_edge: int) -> np.ndarray:
-    h, w, _ = rgb.shape
-    if max(h, w) <= long_edge:
-        return rgb
-    k = long_edge / max(h, w)
-    nw, nh = max(2, round(w * k)), max(2, round(h * k))
-    chans = []
-    for c in range(3):
-        im = Image.fromarray(rgb[..., c].astype(np.float32))
-        chans.append(np.asarray(im.resize((nw, nh), Image.Resampling.BOX)))
-    return np.clip(np.stack(chans, -1), 0, 65535).astype(np.uint16)
-
-
 def auto_gain(lin: np.ndarray, target: float = 0.13) -> float:
     """Einfache Auto-Belichtung: Median der Luminanz auf ~target (linear)."""
     sub = lin[::4, ::4].astype(np.float32) / 65535.0
-    y = sub @ LUMA
+    y = sub @ color.LUMA
     med = float(np.percentile(y, 50))
     p995 = float(np.percentile(y, 99.5))
     gain = target / max(med, 1e-4)
     gain = min(gain, 2.2 / max(p995, 1e-4))  # Lichter nicht komplett wegbrennen
     return float(np.clip(gain, 0.6, 6.0))
-
-
-def load_preview(path: str, long_edge: int = 1800):
-    """-> (linear ProPhoto uint16 RGB, auto gain, wb_ratio). half_size beschleunigt das Decoding."""
-    rgb, ratio = _decode(path, half=True)
-    rgb = _resize_u16(rgb, long_edge)
-    return rgb, auto_gain(rgb), ratio
-
-
-def load_full(path: str):
-    rgb, ratio = _decode(path, half=False)
-    gain = auto_gain(rgb[::2, ::2])
-    return rgb.astype(np.float32) / 65535.0, gain, ratio
 
 
 def read_exif(path: str):

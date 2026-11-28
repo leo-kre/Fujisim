@@ -10,9 +10,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.ndimage import affine_transform
 
-from .settings import EditSettings
+from ..settings import EditSettings
 
 ASPECTS = {"Original": None, "Frei": 0.0, "1:1": 1.0, "4:5": 4 / 5, "5:4": 5 / 4, "3:2": 3 / 2, "2:3": 2 / 3,
            "16:9": 16 / 9, "9:16": 9 / 16, "4:3": 4 / 3, "3:4": 3 / 4, "65:24 (Panorama)": 65 / 24}
@@ -136,6 +135,11 @@ def warp(src: np.ndarray, s: EditSettings, Wz: float, Hz: float, z: float, bbox,
     # Volle Arbeitsflaeche gedreht (Zuschneiden-Ansicht): Flaechen ausserhalb des Bildes schwarz zeigen
     full = s.angle != 0 and s.crop_x <= 1e-4 and s.crop_y <= 1e-4 and s.crop_w >= 0.9999 and s.crop_h >= 0.9999
     for ch in range(3):
-        out[..., ch] = affine_transform(src[..., ch], mat, offset=off, output_shape=(h, w), order=1,
+        out[..., ch] = _affine(src[..., ch], mat, offset=off, output_shape=(h, w), order=1,
                                         mode="constant" if full else "nearest", cval=0.0)
     return out
+
+
+def _affine(*a, **k):
+    from scipy.ndimage import affine_transform      # scipy erst bei Bedarf laden (Startzeit)
+    return affine_transform(*a, **k)

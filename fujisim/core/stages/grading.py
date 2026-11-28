@@ -4,10 +4,9 @@ from __future__ import annotations
 import colorsys
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 
 F32 = np.float32
-LUMA = np.array([0.2126, 0.7152, 0.0722], F32)
+from ..color import LUMA
 IDENTITY = [[0.0, 0.0], [1.0, 1.0]]
 
 
@@ -26,6 +25,7 @@ def curve_lut(pts, n: int = 1024) -> np.ndarray:
         ys.append(min(max(y, 0.0), 1.0))
     if len(xs) < 2:
         return np.linspace(0, 1, n, dtype=F32)
+    from scipy.interpolate import PchipInterpolator
     f = PchipInterpolator(xs, ys, extrapolate=True)
     x = np.linspace(0, 1, n)
     y = np.where(x < xs[0], ys[0], np.where(x > xs[-1], ys[-1], f(x)))

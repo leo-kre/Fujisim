@@ -8,30 +8,19 @@
 from __future__ import annotations
 
 import math
-import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image
 
-from . import denoise, icc, flog, geometry, lut as lutmod, raw_io
+from . import luts, raw_io
 from .pipeline import Ctx, margin_px, process_region
 from .settings import EditSettings
+from .stages import denoise, geometry
 
-_lut_cache: dict[str, lutmod.Lut] = {}
-_lut_cache_lock = threading.Lock()
 _pool = ThreadPoolExecutor(3)
 BILINEAR = Image.Resampling.BILINEAR
-
-
-def get_lut(path: str):
-    if not path:
-        return None
-    with _lut_cache_lock:
-        if path not in _lut_cache:
-            _lut_cache[path] = lutmod.load_cube(path)
-        return _lut_cache[path]
 
 
 def seed_for(path: str) -> int:
@@ -240,62 +229,5 @@ class ImageSession:
         lin = self._region_lin(s, z, xa, ya, xb - xa, yb - ya)
         if s.spots:
             lin = self._apply_spots(lin, s, z, xa, ya, iw, ih)
-        out = process_region(lin, s, ctx, flog.official_lut(s.sim), get_lut(s.lut_path))
+        out = process_region(lin, s, ctx, luts.official_lut(s.sim), luts.get_lut(s.lut_path))
         return out[Y0 - ya: Y0 - ya + ch, X0 - xa: X0 - xa + cw]
-
-
-def resize_zoom(ow: int, oh: int, resize) -> float:
-    """Zoom fuer den Export. resize: None | ("long"|"short"|"width"|"height"|"percent", v) | ("fit", w, h)."""
-    if not resize:
-        return 1.0
-    kind = resize[0]
-    if kind == "long":
-        return resize[1] / max(ow, oh)
-    if kind == "short":
-        return resize[1] / min(ow, oh)
-    if kind == "width":
-        return resize[1] / ow
-    if kind == "height":
-        return resize[1] / oh
-    if kind == "percent":
-        return resize[1] / 100.0
-    if kind == "fit":
-        return min(resize[1] / ow, resize[2] / oh)
-    return 1.0
-
-
-def export_file(path: str, s: EditSettings, out_path: str, quality: int = 95, max_edge: int = 0,
-                tile: int = 1024, resize=None, no_upscale: bool = True, colorspace: str = "sRGB") -> None:
-    """Voller Export, kachelweise. Haelt nur dieses eine Bild. Zuschnitt/Drehung stecken in `s`."""
-    sess = ImageSession(path)
-    rgb, sess.ratio = raw_io._decode(path, half=False)
-    sess.W, sess.H = rgb.shape[1], rgb.shape[0]
-    cg, _ = raw_io.camera_gain(path)
-    sess.gain = cg if cg else raw_io.auto_gain(rgb[::4, ::4])
-    sess.levels = {0: rgb}
-    ow, oh = sess.out_size(s)
-    if max_edge and not resize:
-        resize = ("long", max_edge)
-    z = resize_zoom(ow, oh, resize)
-    if no_upscale and z > 1.0:
-        z = 1.0
-    if z < 1.0:
-        sess._build(0)
-    iw, ih = max(1, int(round(ow * z))), max(1, int(round(oh * z)))
-    out = np.empty((ih, iw, 3), np.uint8)
-    for y in range(0, ih, tile):
-        th = min(tile, ih - y)
-        out[y:y + th] = icc.convert_u8(sess.render(s, z, 0, y, iw, th), colorspace)
-    del sess, rgb
-    img = Image.fromarray(out)
-    low = out_path.lower()
-    if low.endswith((".jpg", ".jpeg")):
-        exif = raw_io.read_exif(path)
-        kw = {"quality": quality, "subsampling": 0, "optimize": True, "icc_profile": icc.profile_bytes(colorspace)}
-        if exif:
-            kw["exif"] = exif
-        img.save(out_path, "JPEG", **kw)
-    elif low.endswith((".tif", ".tiff")):
-        img.save(out_path, compression="tiff_lzw", icc_profile=icc.profile_bytes(colorspace))
-    else:
-        img.save(out_path, icc_profile=icc.profile_bytes(colorspace))

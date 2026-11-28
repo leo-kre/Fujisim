@@ -7,12 +7,11 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.ndimage import map_coordinates, median_filter
 
 from .effects import blur, smoothstep
 
 F32 = np.float32
-LUMA = np.array([0.2126, 0.7152, 0.0722], F32)
+from ..color import LUMA
 
 HSL_BANDS = ["Rot", "Orange", "Gelb", "Grün", "Aqua", "Blau", "Violett", "Magenta"]
 HSL_CENTERS = np.array([0, 30, 60, 120, 180, 240, 280, 320], np.float32)
@@ -107,6 +106,7 @@ def lens_margin(s, long_px: float) -> int:
 
 
 def lens_correct(lin: np.ndarray, s, ctx) -> np.ndarray:
+    from scipy.ndimage import map_coordinates
     h, w, _ = lin.shape
     cx, cy, R = lens_frame(s, ctx)
     gx = (np.arange(w, dtype=F32) + F32(ctx.ox + 0.5 - cx))[None, :]
@@ -132,6 +132,7 @@ def lens_correct(lin: np.ndarray, s, ctx) -> np.ndarray:
 
 # ------------------------------------------------------------------ Hot-Pixel
 def remove_hot_pixels(lin: np.ndarray, z: float) -> np.ndarray:
+    from scipy.ndimage import median_filter
     if z < 0.5:
         return lin
     out = lin.copy()

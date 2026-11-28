@@ -1,6 +1,5 @@
 """Kerntests (ohne GUI): python -m unittest discover -s tests -v"""
 import io
-import json
 import tempfile
 import unittest
 from dataclasses import asdict
@@ -9,10 +8,13 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from fujisim import adjust, denoise, icc, naming, pipeline, raw_io
-from fujisim.engine import ImageSession, export_file
-from fujisim.pipeline import Ctx
-from fujisim.settings import EditSettings
+from fujisim.core import icc, pipeline, raw_io
+from fujisim.core.stages import denoise, local as adjust
+from fujisim.files import naming
+from fujisim.core.session import ImageSession
+from fujisim.files.export import export_file
+from fujisim.core.pipeline import Ctx
+from fujisim.core.settings import EditSettings
 
 
 def session(img16, W=None, H=None):
@@ -108,7 +110,7 @@ class ColorTests(unittest.TestCase):
         p = np.array([0.30, 0.20, 0.12])
         for fuji in (False, True):
             g = pipeline.gains_for_neutral(p, fuji)
-            M = (pipeline.flog.PRO_TO_FGC if fuji else pipeline.flog.PRO_TO_SRGB).astype(float)
+            M = (pipeline.color.PRO_TO_FGC if fuji else pipeline.color.PRO_TO_SRGB).astype(float)
             out = M @ (g * p)
             self.assertAlmostEqual(out[0] / out[1], 1.0, places=5)
             self.assertAlmostEqual(out[2] / out[1], 1.0, places=5)

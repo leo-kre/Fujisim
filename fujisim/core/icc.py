@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import struct
-from datetime import datetime
+from datetime import datetime, timezone
 
 import numpy as np
+
+from .color import BRADFORD
 
 SPACES = ["sRGB", "Display P3", "Adobe RGB (1998)"]
 D65 = (0.3127, 0.3290)
@@ -13,7 +15,6 @@ PRIMS = {
     "Display P3": ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060)),
     "Adobe RGB (1998)": ((0.640, 0.330), (0.210, 0.710), (0.150, 0.060)),
 }
-BRADFORD = np.array([[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]])
 D50_XYZ = np.array([0.9642, 1.0, 0.8249])
 
 
@@ -90,7 +91,7 @@ def profile_bytes(space: str) -> bytes:
         table += sig + struct.pack(">II", off + len(data), len(d))
         data += d + b"\0" * pad
     body = struct.pack(">I", len(tags)) + table + data
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     hdr = struct.pack(">I4sI4s4s4s", 128 + len(body), b"\0\0\0\0", 0x02400000, b"mntr", b"RGB ", b"XYZ ")
     hdr += struct.pack(">6H", now.year, now.month, now.day, now.hour, now.minute, now.second)
     hdr += b"acsp" + b"APPL" + b"\0" * 4 + b"\0" * 4 + b"\0" * 4 + b"\0" * 8 + b"\0" * 4

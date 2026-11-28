@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import gaussian_filter
 
 R = Image.Resampling
 
@@ -38,6 +37,7 @@ def blur(img: np.ndarray, sigma: float) -> np.ndarray:
         s = sigma / f
     else:
         f, small, s = 1, img, sigma
+    from scipy.ndimage import gaussian_filter
     small = gaussian_filter(small, (s, s, 0), mode="nearest")
     if f > 1:
         small = resize3(small, W, H, R.BILINEAR)

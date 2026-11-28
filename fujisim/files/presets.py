@@ -7,7 +7,7 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 
-from .settings import GEOMETRY_KEYS, LOCAL_KEYS, EditSettings
+from ..core.settings import GEOMETRY_KEYS, LOCAL_KEYS, EditSettings
 
 # Pro Bild individuell -> gehoert nicht in ein Preset
 EXCLUDE = ("auto_exposure", "exposure") + GEOMETRY_KEYS + LOCAL_KEYS

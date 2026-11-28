@@ -22,12 +22,14 @@ os.environ["FUJISIM_LUT_DIR"] = str(ROOT / "luts")     # reproduzierbar, unabhae
 
 
 def _api() -> SimpleNamespace:
-    from fujisim import flog, presets, recipe
-    from fujisim.engine import ImageSession, export_file
-    from fujisim.film import FILMS
-    from fujisim.settings import EditSettings, app_defaults
+    from fujisim.core import luts
+    from fujisim.core.looks import FILMS
+    from fujisim.core.session import ImageSession
+    from fujisim.files.export import export_file
+    from fujisim.core.settings import EditSettings, app_defaults
+    from fujisim.files import presets, recipe
     return SimpleNamespace(EditSettings=EditSettings, app_defaults=app_defaults, ImageSession=ImageSession,
-                           export_file=export_file, FILMS=FILMS, LUT_FILES=flog.LUT_FILES, DERIVED=flog.DERIVED,
+                           export_file=export_file, FILMS=FILMS, LUT_FILES=luts.LUT_FILES, DERIVED=luts.DERIVED,
                            apply_preset=presets.apply_preset, apply_recipe=recipe.apply_recipe,
                            recipe_text=recipe.to_text)
 
@@ -173,7 +175,7 @@ def format_cases(api=None) -> dict:
     res: dict = {"presets": {}, "recipes": {}}
     for f in sorted((ROOT / "presets").glob("*.json")):
         res["presets"][f.name] = asdict(api.apply_preset(api.EditSettings(), json.loads(f.read_text())))
-    from fujisim.default_presets import DEFAULTS
+    from fujisim.files.default_presets import DEFAULTS
     for name, text, _src, _note in DEFAULTS:
         s, applied, unknown = api.apply_recipe(api.EditSettings(), text)
         res["recipes"][name] = {"settings": asdict(s), "applied": list(applied), "unknown": list(unknown)}
