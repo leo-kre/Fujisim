@@ -132,19 +132,29 @@ def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, cu
 
 def _process_region(lin, s, ctx, fuji_lut, custom_lut):
     from . import kernels          # numba erst beim ersten Rendern laden
-    h, w, _ = lin.shape
     look = FILMS.get(s.sim, FILMS["Neutral"]).scaled(s.intensity)
-    use_fuji = fuji_lut is not None
-    long_px = ctx.long_px
+    is_mono = look.mono
+    x = _scene(lin, s, ctx, fuji_lut is not None)
+    e, bands, sat_base, do_tints = _apply_look(x, s, look, fuji_lut, kernels)
+    e = _basics(e, s, is_mono, ctx.long_px)
+    y = _grade(e, s, look, bands, sat_base, do_tints, is_mono, kernels)
+    e, y = _display_grading(e, y, s, is_mono)
+    if custom_lut is not None and s.lut_strength > 0:           # eigene LUT (Zusatz)
+        ec = np.clip(e, 0, 1)
+        e = ec + (luts.apply(custom_lut, ec) - ec) * F32(s.lut_strength)
+    return _finish(e, y, s, ctx, is_mono, kernels)
 
+
+def _scene(lin, s, ctx, use_fuji):
+    """Szenen-lineare Stufen: Hot-Pixel, Entrauschen, Objektiv; Belichtung + WB + Farbraum in EINER Matrix;
+    lokale Masken, Halation/Bloom, Vignette. -> linear im Zielfarbraum (F-Gamut C bzw. sRGB)."""
+    h, w, _ = lin.shape
     if s.hotpix:
         lin = local.remove_hot_pixels(lin, ctx.z)
     if s.cnr > 0 or s.lnr > 0:
         lin = denoise.denoise_chroma(lin, s.cnr, s.cnr_edge, ctx.z, stats=ctx.nr_stats, luma=s.lnr)
     if local.has_lens(s):
         lin = local.lens_correct(lin, s, ctx)
-
-    # Belichtung + WB + Farbraum in einer Matrix
     ev = s.exposure + (np.log2(max(ctx.gain, 1e-4)) if s.auto_exposure else 0.0)
     M = color.PRO_TO_FGC if use_fuji else color.PRO_TO_SRGB
     M2 = (M * (wb_gains(s, ctx.ratio) * F32(2.0 ** ev))[None, :]).astype(F32)
@@ -152,22 +162,23 @@ def _process_region(lin, s, ctx, fuji_lut, custom_lut):
     np.maximum(x, 0, out=x)
     if s.masks:
         x = local.apply_masks(x, s, ctx)
-    luma_w = color.LUMA_FGC if use_fuji else color.LUMA_SRGB
-
     if s.halation > 0 or s.bloom > 0:
-        x = effects.halation_bloom(x, luma_w, s.halation, s.bloom, long_px)
+        luma_w = color.LUMA_FGC if use_fuji else color.LUMA_SRGB
+        x = effects.halation_bloom(x, luma_w, s.halation, s.bloom, ctx.long_px)
     if s.vignette > 0:
         x = x * effects.vignette_gain(h, w, ctx.ox, ctx.oy, ctx.full_w, ctx.full_h, s.vignette)
+    return x
 
+
+def _apply_look(x, s, look, fuji_lut, kernels):
+    """Der Film-Look: offizielle LUT (+ gelernte Korrektur) oder parametrische Kurve.
+    -> (Display-RGB e, Farbbaender, Basis-Saettigung, Split-Toning an?)"""
     r = DR_ROLL.get(s.dynamic_range, 1.0)
-    is_mono = look.mono
     mono_w = np.array(MONO_FILTERS.get(s.mono_filter, MONO_FILTERS["none"]), F32)
-
-    # ---- Look ----
-    e = np.empty_like(x)
-    if use_fuji:
-        if is_mono and s.mono_filter != "none":
+    if fuji_lut is not None:
+        if look.mono and s.mono_filter != "none":
             x = np.repeat((x @ mono_w)[..., None], 3, -1)
+        e = np.empty_like(x)
         kernels.k_lut_look(np.ascontiguousarray(x), fuji_lut.table, fuji_lut.dmin.astype(np.float64),
                            ((fuji_lut.size - 1) / np.maximum(fuji_lut.dmax - fuji_lut.dmin, 1e-6)).astype(np.float64),
                            DR_KNEE, r, e)
@@ -178,16 +189,17 @@ def _process_region(lin, s, ctx, fuji_lut, custom_lut):
             xs = x @ (color.PRO_TO_SRGB @ np.linalg.inv(color.PRO_TO_FGC)).T.astype(F32)
             neutral = _parametric_tone(xs, FILMS["Neutral"])
             e = neutral + (e - neutral) * F32(s.intensity)
-        bands, sat_base, do_tints = None, 1.0, False
-    else:
-        if r < 1.0:
-            x = np.where(x > DR_KNEE, DR_KNEE + (x - DR_KNEE) * r, x).astype(F32)
-        e = _parametric_tone(x, look)
-        if is_mono:
-            e = np.repeat((e @ mono_w)[..., None], 3, -1)
-        bands, sat_base, do_tints = look.bands, look.sat, True
+        return e, None, 1.0, False
+    if r < 1.0:
+        x = np.where(x > DR_KNEE, DR_KNEE + (x - DR_KNEE) * r, x).astype(F32)
+    e = _parametric_tone(x, look)
+    if look.mono:
+        e = np.repeat((e @ mono_w)[..., None], 3, -1)
+    return e, look.bands, look.sat, True
 
-    # ---- Grundlagen: Weiss-/Schwarzpunkt, Sättigung, Vibrance (nicht bei Monochrom) ----
+
+def _basics(e, s, is_mono, long_px):
+    """Weiss-/Schwarzpunkt, Saettigung, Vibrance (nicht bei Monochrom), Lichter/Schatten, DR400-Anhebung."""
     if s.whites or s.blacks:
         bp, wp = -0.06 * s.blacks / 100.0, 1.0 - 0.06 * s.whites / 100.0
         e = ((np.clip(e, 0, 1) - bp) / max(wp - bp, 0.2)).astype(F32)
@@ -199,16 +211,19 @@ def _process_region(lin, s, ctx, fuji_lut, custom_lut):
             mx, mn = e.max(-1, keepdims=True), e.min(-1, keepdims=True)
             k = k * (1.0 + (s.vibrance / 100.0) * (1.0 - (mx - mn) / np.maximum(mx, 1e-4)))
         e = (yv + (e - yv) * k).astype(F32)
-
     if s.highlights or s.shadows:
         e = local.tone_recovery(e, s.highlights, s.shadows, long_px)
-
     lift = DR_LIFT.get(s.dynamic_range)
     if lift is not None and not is_mono:
         e = np.clip(e, 0, 1)
         e = (e + np.interp(e, lift[0], lift[1]).astype(F32)).astype(F32)
+    return e
 
-    # ---- Grading (Tonwerte, Kontrast, Farbe) ----
+
+def _grade(e, s, look, bands, sat_base, do_tints, is_mono, kernels):
+    """Kamera-Grading in einem Kernel: Highlight/Shadow Tone, Kontrast, Farbe, Color Chrome, Split-Toning, Mono-Toning.
+    Veraendert `e` an Ort und Stelle; -> Luma y."""
+    h, w, _ = e.shape
     chrome = CHROME_AMOUNT[s.color_chrome]
     cblue = CHROME_AMOUNT[s.color_chrome_blue]
     sat_gain = sat_base * (1 + 0.10 * s.color)
@@ -223,12 +238,15 @@ def _process_region(lin, s, ctx, fuji_lut, custom_lut):
     kernels.k_grade(e, y, P, (bands if bands is not None else _NEUTRAL_BANDS).astype(np.float64),
                     BAND_CENTERS.astype(np.float64), np.array(look.shadow_tint, np.float64),
                     np.array(look.highlight_tint, np.float64), tone, flags)
+    return y
 
-    # ---- Tonkurve + Color Grading (Display-Raum, nach dem Look) ----
-    curves = [s.curve, s.curve_r, s.curve_g, s.curve_b]
+
+def _display_grading(e, y, s, is_mono):
+    """Nutzer-Stufen im Display-Raum nach dem Look: HSL-Mixer, Tonkurven, Color Grading."""
     if local.has_hsl(s) and not is_mono:
         e = local.hsl_mix(e, s)
         y = (np.clip(e, 0, 1) @ color.LUMA).astype(F32)
+    curves = [s.curve, s.curve_r, s.curve_g, s.curve_b]
     do_curve = not all(grading.curve_is_identity(c) for c in curves)
     do_cg = grading.has_grading(s)
     if do_curve or do_cg:
@@ -237,18 +255,16 @@ def _process_region(lin, s, ctx, fuji_lut, custom_lut):
         if do_cg:
             e = grading.color_grade(e, s)
         y = (np.clip(e, 0, 1) @ color.LUMA).astype(F32)
+    return e, y
 
-    # ---- eigene LUT (Zusatz) ----
-    if custom_lut is not None and s.lut_strength > 0:
-        ec = np.clip(e, 0, 1)
-        e = ec + (luts.apply(custom_lut, ec) - ec) * F32(s.lut_strength)
 
-    # ---- Clarity / Sharpness / NR / Grain ----
+def _finish(e, y, s, ctx, is_mono, kernels):
+    """Clarity, Sharpness, Noise Reduction, Filmkorn, Quantisierung -> uint8."""
+    h, w, _ = e.shape
+    long_px = ctx.long_px
     dummy2 = np.zeros((1, 1), F32)
     dummy3 = np.zeros((1, 1, 3), F32)
-    yc = dummy2
-    if s.clarity:
-        yc = effects.blur(y, 0.025 * long_px)
+    yc = effects.blur(y, 0.025 * long_px) if s.clarity else dummy2
     sharp_amt = max(0.0, 0.4 + 0.25 * s.sharpness)
     sig_s = 0.0004 * long_px
     use_sharp = sharp_amt > 0 and sig_s >= 0.35
