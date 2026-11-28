@@ -176,6 +176,16 @@ class LutTests(unittest.TestCase):
         self.assertEqual(cached.size, 65)
 
 
+class PresetDirTests(unittest.TestCase):
+    def test_default_dir_is_project_presets(self):
+        os.environ.pop("FUJISIM_PRESET_DIR", None)
+        from fujisim.files import presets
+        self.assertEqual(presets.preset_dir(), ROOT / "presets")
+        self.assertIn("Classic Cuban Neg", presets.list_presets())
+        cuban = presets.load("Classic Cuban Neg")["settings"]
+        self.assertNotEqual(cuban["curve"], [[0.0, 0.0], [1.0, 1.0]])      # nutzt eine Tonkurve
+
+
 class RecipeTests(unittest.TestCase):
     def test_fluorescent_digit_only_from_name(self):
         s, _, _ = recipe.apply_recipe(EditSettings(), "White Balance: Fluorescent 1, +3 Red & -2 Blue")

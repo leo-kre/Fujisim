@@ -16,7 +16,7 @@ _MARKER = ".defaults_installed"
 
 def preset_dir() -> Path:
     env = os.environ.get("FUJISIM_PRESET_DIR")
-    d = Path(env) if env else Path(__file__).resolve().parent.parent / "presets"
+    d = Path(env) if env else Path(__file__).resolve().parent.parent.parent / "presets"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
