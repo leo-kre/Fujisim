@@ -18,9 +18,9 @@ from ..core.stages import geometry, local
 from .widgets.color_wheel import ColorWheel
 from .widgets.curve_editor import CurveEditor
 from .widgets.section import Section
-from .widgets.sliders import ResetSlider
+from .widgets.sliders import ResetSlider, ValueEdit
 
-# key -> (Label, min, max, scale (Wert = int/scale), Dezimalstellen)
+# key -> (Label, min, max, scale (gespeicherter Wert = Regler-int/scale), Dezimalstellen der Anzeige)
 SLIDERS = {
     "highlight_tone": ("Highlight Tone", -4, 8, 2, 1), "shadow_tone": ("Shadow Tone", -4, 8, 2, 1),
     "color": ("Color", -4, 4, 1, 0), "clarity": ("Clarity", -5, 5, 1, 0), "sharpness": ("Sharpness", -4, 4, 1, 0),
@@ -35,7 +35,10 @@ SLIDERS = {
     "cg_blend": ("Überblendung", 0, 100, 1, 0), "cg_balance": ("Balance (Schatten ↔ Lichter)", -100, 100, 1, 0),
     "cnr": ("Farbrauschen: Stärke", 0, 100, 100, 2), "cnr_edge": ("Farbrauschen: Kantenschutz", 0, 100, 100, 2),
     "lnr": ("Helligkeitsrauschen", 0, 100, 100, 2),
-    "halation": ("Halation", 0, 100, 100, 2), "bloom": ("Bloom", 0, 100, 100, 2), "vignette": ("Vignette", 0, 100, 100, 2),
+    # Halation/Bloom: Regler 0..100 deckt den gespeicherten Wert 0..0.05 ab (alt 1 % = neu 20), d. h. feine Abstufung im
+    # kleinen Bereich; gespeichert wird weiterhin der unveraenderte Wert -> Presets/Bearbeitungen sehen gleich aus.
+    "halation": ("Halation", 0, 100, 2000, 0), "bloom": ("Bloom", 0, 100, 2000, 0),
+    "vignette": ("Vignette", 0, 100, 100, 2),
     "lens_vig": ("Vignettierung korrigieren", -100, 100, 1, 0), "lens_dist": ("Verzeichnung", -100, 100, 1, 0),
     "lens_ca": ("Farbsäume (CA)", -100, 100, 1, 0), "angle": ("Gerade ausrichten (°)", -450, 450, 10, 1),
 }
@@ -62,6 +65,7 @@ TABS = (("Look", "Film-Simulation und Kameraeinstellungen"),
         ("Lokal", "Lokale Korrekturen (Masken)"),
         ("Retusche", "Stempel: Heilen / Klonen"))
 LOCAL_TABS = (4, 5)
+DISPLAY = {"halation": 2000.0, "bloom": 2000.0}   # Anzeige = gespeicherter Wert x Faktor (Standard 1)
 
 
 class EditPanel(QWidget):
@@ -133,8 +137,9 @@ class EditPanel(QWidget):
         self.enabled = on
         for w in self.controls:
             w.setEnabled(on)
-        for sl, *_ in self.sliders.values():
+        for sl, val, *_ in self.sliders.values():
             sl.setEnabled(on)
+            val.setEnabled(on)
 
     # ------------------------------------------------------------ Bausteine
     def _section(self, page: QVBoxLayout, title: str, open_: bool = True) -> QFormLayout:
@@ -152,11 +157,9 @@ class EditPanel(QWidget):
         sl = ResetSlider(dflt)
         sl.setRange(lo, hi)
         sl.setValue(dflt)
-        val = QLabel("")
-        val.setObjectName("dim")
-        val.setFixedWidth(40)
-        val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        val = ValueEdit()
         sl.valueChanged.connect(lambda v, k=key: self.on_slider(k, v))
+        val.committed.connect(lambda txt, k=key: self.on_value_typed(k, txt))
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(sl, 1)
@@ -164,13 +167,34 @@ class EditPanel(QWidget):
         form.addRow(self.label(label), row)
         self.sliders[key] = (sl, val, scale, dec)
         sl.setEnabled(self.enabled)
+        val.setEnabled(self.enabled)
         return sl
 
     def on_slider(self, key, raw):
         _sl, val, scale, dec = self.sliders[key]
         v = raw / scale
-        val.setText(f"{v:.{dec}f}")
+        val.setText(self.fmt(key, v))
         self.ed.set_value(key, v)
+
+    def fmt(self, key, stored: float) -> str:
+        """Anzeige neben dem Regler (auf den Reglerbereich begrenzt)."""
+        sl, _val, scale, dec = self.sliders[key]
+        v = min(max(stored, sl.minimum() / scale), sl.maximum() / scale)
+        return f"{v * DISPLAY.get(key, 1):.{dec}f}"
+
+    def on_value_typed(self, key, text: str):
+        """Zahl eingetippt: an den Reglerbereich anpassen und uebernehmen (Anzeige immer neu formatieren)."""
+        sl, val, scale, dec = self.sliders[key]
+        try:
+            typed = float(text.strip().replace(",", ".").rstrip("%").strip())
+        except ValueError:
+            val.setText(self.fmt(key, sl.value() / scale))
+            return
+        raw = min(max(round(typed / DISPLAY.get(key, 1) * scale), sl.minimum()), sl.maximum())
+        if raw == sl.value():
+            val.setText(self.fmt(key, raw / scale))
+        else:
+            sl.setValue(raw)               # loest on_slider aus -> Anzeige + Einstellung
 
     def combo(self, form, key):
         label, choices = COMBO_SPECS[key]
@@ -317,11 +341,10 @@ class EditPanel(QWidget):
             self.wheels[pre] = self._reg(wheel)
             sl = ResetSlider(0)
             sl.setRange(-100, 100)
-            val = QLabel("0")
-            val.setFixedWidth(26)
-            val.setAlignment(Qt.AlignRight)
+            val = ValueEdit(34)
             key = f"{pre}_l"
             sl.valueChanged.connect(lambda v, k=key: self.on_slider(k, v))
+            val.committed.connect(lambda txt, k=key: self.on_value_typed(k, txt))
             self.sliders[key] = (sl, val, 1, 0)
             srow = QHBoxLayout()
             srow.addWidget(QLabel("Lum"))
@@ -448,7 +471,7 @@ class EditPanel(QWidget):
             self.hot_chk.setChecked(s.hotpix)
         for key, (sl, val, scale, dec) in self.sliders.items():
             sl.setValue(round(getattr(s, key) * scale))
-            val.setText(f"{getattr(s, key):.{dec}f}")
+            val.setText(self.fmt(key, getattr(s, key)))
         if self.lut_label is not None:
             self.lut_label.setText(Path(s.lut_path).name if s.lut_path else "keine")
         if self.aspect_box is not None:

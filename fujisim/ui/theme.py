@@ -55,6 +55,9 @@ QProgressBar::chunk {{ background: {accent}; border-radius: 3px; }}
 QSplitter::handle {{ background: {line}; }}
 QToolTip {{ background: {bg2}; color: {text}; border: 1px solid {line}; padding: 4px; }}
 QLabel#sectionhead {{ color: {dim}; font-size: 10px; font-weight: 600; letter-spacing: 1px; }}
+QLineEdit#valedit {{ background: transparent; border: 1px solid transparent; color: {dim}; padding: 1px 2px; }}
+QLineEdit#valedit:hover {{ border-color: {line}; }}
+QLineEdit#valedit:focus {{ background: {bg2}; border-color: {accent}; color: {text}; }}
 QFrame#sectionline {{ background: {line}; max-height: 1px; min-height: 1px; border: none; }}
 """
 

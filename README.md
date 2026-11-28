@@ -108,6 +108,8 @@ Aufbau (Layout und Stil angelehnt an greycard.org, ohne dessen Funktionen): Kopf
 in der Mitte das Bild · rechts Histogramm und Reiter **Look**, **Entwickeln**, **Effekte**, **Geometrie**, **Lokal**, **Retusche** ·
 unten der Filmstreifen. Die Reiter werden erst beim ersten Öffnen aufgebaut (kurze Startzeit).
 - **Rückgängig/Wiederholen** (Strg/Cmd+Z, +Shift): pro Bild, Reglerziehen zählt als ein Schritt.
+- **Zahlen eintippen:** Die Zahl neben jedem Regler anklicken, Wert tippen, Enter = übernehmen, Esc = verwerfen (Werte außerhalb des Bereichs werden begrenzt; Komma oder Punkt).
+- **Halation/Bloom:** Der Regler (0–100) deckt den gespeicherten Bereich 0–0,05 ab – früher 1 entspricht jetzt 20. Gespeicherte Werte und Presets bleiben unverändert.
 - **Vorher ansehen:** `V` gedrückt halten zeigt das Bild vor allen Bearbeitungen (Neutral-Look; Belichtung, Weißabgleich und
   Zuschnitt/Drehung bleiben, damit der Ausschnitt nicht springt). Loslassen = zurück. Derselbe Effekt: Knopf „Vorher“ links.
 - **↑/↓** schalten das zuletzt benutzte Auswahlmenü durch (←/→ wechseln das Bild).
