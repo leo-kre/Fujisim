@@ -26,6 +26,7 @@ HELP = ("<table cellpadding=3>"
         "<tr><td><b>↑ ↓</b></td><td>zuletzt benutztes Auswahlmenü durchschalten</td></tr>"
         "<tr><td><b>Strg/Cmd+Z, +Shift+Z</b></td><td>Rückgängig / Wiederholen</td></tr>"
         "<tr><td><b>V</b> (halten)</td><td>Bild vor allen Bearbeitungen zeigen (loslassen = zurück)</td></tr>"
+        "<tr><td><b>E</b> (halten)</td><td>alle Effekte aus (Korn, Halation, Bloom, Vignette, Altes Objektiv); loslassen = zurück</td></tr>"
         "<tr><td><b>R</b></td><td>Zuschneiden</td></tr>"
         "<tr><td><b>W</b></td><td>Weißabgleich-Pipette</td></tr>"
         "<tr><td><b>S</b></td><td>Stempel (Retusche)</td></tr>"
@@ -40,29 +41,33 @@ HELP = ("<table cellpadding=3>"
 
 
 class HoldKey(QObject):
-    """V gedrückt halten = Bild vor allen Bearbeitungen. Braucht Press UND Release, daher ein App-weiter Filter
-    (funktioniert egal, welches Widget den Fokus hat; Auto-Repeat wird geschluckt)."""
+    """Tasten, die nur gelten, solange sie gehalten werden: V = Bild vor allen Bearbeitungen, E = ohne Effekte.
+    Braucht Press UND Release, daher ein App-weiter Filter (egal, welches Widget den Fokus hat; Auto-Repeat wird
+    geschluckt)."""
 
     def __init__(self, win):
         super().__init__(win)
         self.win = win
-        self.held = False
+        self.actions = {Qt.Key_V: win.set_before, Qt.Key_E: win.set_no_effects}
+        self.held: set = set()
 
     def eventFilter(self, obj, ev):
         t = ev.type()
-        if t in (QEvent.KeyPress, QEvent.KeyRelease) and ev.key() == Qt.Key_V and ev.modifiers() == Qt.NoModifier:
+        if t in (QEvent.KeyPress, QEvent.KeyRelease) and ev.key() in self.actions and ev.modifiers() == Qt.NoModifier:
+            key = ev.key()
             if ev.isAutoRepeat():
-                return self.held
+                return key in self.held
             if t == QEvent.KeyPress:
                 fw = QApplication.focusWidget()
                 if (isinstance(fw, (QLineEdit, QPlainTextEdit, QSpinBox)) or QApplication.activeModalWidget() is not None
                         or not self.win.isActiveWindow() or not self.win.doc.current):
                     return False
-                self.held = True
-                self.win.set_before(True)
+                self.held.add(key)
+                self.actions[key](True)
                 return True
-            if self.held:
-                self.release()
+            if key in self.held:
+                self.held.discard(key)
+                self.actions[key](False)
                 return True
             return False
         if t in (QEvent.ApplicationDeactivate, QEvent.WindowDeactivate) and self.held:
@@ -70,8 +75,9 @@ class HoldKey(QObject):
         return False
 
     def release(self):
-        self.held = False
-        self.win.set_before(False)
+        for key in list(self.held):
+            self.held.discard(key)
+            self.actions[key](False)
 
 
 class MainWindow(QMainWindow):
@@ -113,6 +119,9 @@ class MainWindow(QMainWindow):
 
     def set_before(self, on: bool) -> None:
         self.render.set_before(on)
+
+    def set_no_effects(self, on: bool) -> None:
+        self.render.set_no_effects(on)
 
     # ---- Aufbau
     def _build_ui(self):

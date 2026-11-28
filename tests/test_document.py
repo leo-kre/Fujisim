@@ -95,6 +95,18 @@ class BeforeTests(unittest.TestCase):
             self.assertEqual(getattr(b, k), getattr(s, k))
 
 
+class WithoutEffectsTests(unittest.TestCase):
+    def test_only_effects_removed(self):
+        s = EditSettings(sim="Velvia", contrast=30, clarity=2, grain_effect="Strong", halation=0.02, bloom=0.06, vignette=0.4,
+                         oldlens_blur=0.5, oldlens_swirl=0.3, oldlens_vig=0.2, exposure=0.5, wb_shift_r=3)
+        n = docops.without_effects(s)
+        for k in docops.EFFECT_FIELDS:
+            self.assertEqual(getattr(n, k), 0.0, k)
+        self.assertEqual(n.grain_effect, "Off")
+        self.assertEqual((n.sim, n.contrast, n.clarity, n.exposure, n.wb_shift_r), ("Velvia", 30, 2, 0.5, 3))
+        self.assertEqual(s.grain_effect, "Strong")             # Original unveraendert
+
+
 class GeometryOpsTests(unittest.TestCase):
     def test_rotate_four_times_is_identity(self):
         s = EditSettings(crop_x=0.1, crop_y=0.2, crop_w=0.5, crop_h=0.4)

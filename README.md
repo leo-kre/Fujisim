@@ -118,6 +118,7 @@ unten der Filmstreifen. Die Reiter werden erst beim ersten Öffnen aufgebaut (ku
 - **Halation/Bloom:** Der Regler (0–100) deckt den gespeicherten Bereich 0–0,05 ab – früher 1 entspricht jetzt 20. Gespeicherte Werte und Presets bleiben unverändert.
 - **Vorher ansehen:** `V` gedrückt halten zeigt das Bild vor allen Bearbeitungen (Neutral-Look; Belichtung, Weißabgleich und
   Zuschnitt/Drehung bleiben, damit der Ausschnitt nicht springt). Loslassen = zurück. Derselbe Effekt: Knopf „Vorher“ links.
+- **Ohne Effekte:** `E` gedrückt halten schaltet alle Effekte des Reiters „Effekte“ ab (Filmkorn, Halation, Bloom, Vignette, Altes Objektiv); Look, Farbe und Licht bleiben. Loslassen = zurück. `V` hat Vorrang, wenn beide gehalten werden.
 - **↑/↓** schalten das zuletzt benutzte Auswahlmenü durch (←/→ wechseln das Bild).
 - **Licht**: Lichter-/Schatten-Regler (lokal, Maske aus unscharfer Helligkeit). **HSL-Mixer** (8 Farbbänder: Farbton/Sättigung/Luminanz).
 - **Weißabgleich**: Pipette (`W`, Größe wählbar), **Auto** (Grau-Welt), Modus „Custom“.

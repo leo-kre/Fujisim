@@ -21,6 +21,7 @@ class RenderController(QObject):
         self.render_serial = 0
         self.full_time = 0.12                    # geschätzte Renderzeit bei voller Qualität (s)
         self.show_before = False
+        self.no_effects = False
         self.load_t0 = 0.0
         self.load_cloud = False
 
@@ -109,9 +110,19 @@ class RenderController(QObject):
         if on == self.show_before:
             return
         self.show_before = on
-        self.win.view.badge = "VORHER" if on else ""
-        self.win.view.update()
+        self._update_badge()
         self.request(False)
+
+    def set_no_effects(self, on: bool) -> None:
+        if on == self.no_effects:
+            return
+        self.no_effects = on
+        self._update_badge()
+        self.request(False)
+
+    def _update_badge(self) -> None:
+        self.win.view.badge = "VORHER" if self.show_before else ("OHNE EFFEKTE" if self.no_effects else "")
+        self.win.view.update()
 
     # ---- Rendern
     def request(self, interactive: bool) -> None:
@@ -124,7 +135,10 @@ class RenderController(QObject):
             self.idle.start()
         zr, X0, Y0, cw, ch = w.view.request_params(q)
         cur = w.doc.cur
-        s = docops.before_settings(cur) if self.show_before else cur.copy()
+        if self.show_before:
+            s = docops.before_settings(cur)
+        else:
+            s = docops.without_effects(cur) if self.no_effects else cur.copy()
         s = w.ed.view_settings(s)
         job = dict(load=self.load_serial, serial=self.render_serial + 1, session=self.session,
                    s=s, z=zr, X0=X0, Y0=Y0, cw=cw, ch=ch, meta=(zr, X0, Y0), q=q)

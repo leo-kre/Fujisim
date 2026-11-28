@@ -24,6 +24,19 @@ def before_settings(s: EditSettings) -> EditSettings:
                         **{k: getattr(s, k) for k in GEOMETRY_KEYS})
 
 
+EFFECT_FIELDS = ("halation", "bloom", "vignette", "oldlens_blur", "oldlens_swirl", "oldlens_vig")
+
+
+def without_effects(s: EditSettings) -> EditSettings:
+    """Kopie ohne alle Effekte des Reiters 'Effekte' (Filmkorn, Halation, Bloom, Vignette, Altes Objektiv);
+    Look, Farbe, Licht usw. bleiben - zum kurzen Vergleichen (Taste E)."""
+    new = s.copy()
+    new.grain_effect = "Off"
+    for k in EFFECT_FIELDS:
+        setattr(new, k, 0.0)
+    return new
+
+
 def transfer(src: EditSettings, dst_old: EditSettings, keep_per_image: bool) -> EditSettings:
     """Einstellungen von `src` auf ein anderes Bild: Zuschnitt/Drehung und lokale Korrekturen bleiben beim Ziel;
     optional auch Belichtung und Weissabgleich."""
