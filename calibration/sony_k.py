@@ -2,10 +2,10 @@ import sys, io, glob, os
 sys.path.insert(0, "/Users/leonkreutzer/Downloads/fujisim"); sys.path.insert(0, "/Users/leonkreutzer/Downloads/fujisim/calibration")
 import numpy as np, rawpy
 from PIL import Image
-from fujisim import raw_io, flog
-from fujisim.pipeline import process_region, Ctx
-from fujisim.settings import EditSettings
-from fujisim.effects import resize_ch
+from fujisim.core import raw_io, luts
+from fujisim.core.pipeline import process_region, Ctx
+from fujisim.core.settings import EditSettings
+from fujisim.core.stages.effects import resize_ch
 L = np.array([.2126, .7152, .0722], np.float32)
 files = [f for f in sorted(glob.glob(os.path.expanduser("~/Library/Mobile Documents/com~apple~CloudDocs/Fotos/**/*.ARW"), recursive=True)) if not raw_io.is_dataless(f)]
 files += ["/Users/leonkreutzer/Downloads/DSC04602.ARW"]
@@ -22,7 +22,7 @@ for f in files[:24]:
         yref = np.median(ref @ L)
         def med(ev):
             s = EditSettings(sim="Provia", auto_exposure=False, exposure=ev, sharpness=-1.6)
-            o = process_region(lin, s, Ctx((w // 2) / W / 2 if False else 0.25, w // 2, h // 2, 0, 0, 1, 1.0, None), flog.official_lut("Provia"))
+            o = process_region(lin, s, Ctx((w // 2) / W / 2 if False else 0.25, w // 2, h // 2, 0, 0, 1, 1.0, None), luts.official_lut("Provia"))
             return np.median(o.astype(np.float32) @ L)
         lo, hi = -2.0, 4.0
         for _ in range(3):

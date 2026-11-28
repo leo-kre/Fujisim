@@ -1,36 +1,12 @@
 """Filmstreifen-Kachel: Miniaturgroesse, Papierkorb-Erkennung, Delegate fuer die Liste."""
 from __future__ import annotations
 
-from __future__ import annotations
-import gc
-import math
-import shutil
-from dataclasses import asdict
-import json
-import os
-import sys
-import threading
-import time
 from pathlib import Path
-import numpy as np
-from PySide6.QtCore import QBuffer, QEvent, QPoint, QPointF, QRect, QSettings, QObject, QRectF, QSize, QRunnable, Qt, QThread, QThreadPool, QTimer, Signal
-from PySide6.QtGui import (QAction, QBrush, QConicalGradient, QCursor, QColorSpace, QFont, QKeySequence, QPen, QPolygonF,
-                           QRadialGradient, QShortcut, QColor, QIcon, QImage, QImageReader, QPainter, QPalette, QPixmap,
-                           QSurfaceFormat)
-from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressDialog,
-    QInputDialog, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSplitter, QVBoxLayout, QWidget, QDialog,
-    QDialogButtonBox, QGridLayout, QSpinBox, QLineEdit, QProgressBar, QStyle, QStyledItemDelegate, QTabBar, QStackedWidget,
-)
-from .. import raw_io
-from .. import adjust, flog, icc, naming, geometry, grading, pipeline, presets, recipe
-from ..engine import ImageSession, export_file, resize_zoom
-from ..film import FILMS
-from ..settings import (DR_CHOICES, EFFECT_CHOICES, GEOMETRY_KEYS, LOCAL_KEYS, GRAIN_SIZES, MONO_FILTERS_LIST, PER_IMAGE_KEYS,
-                       WB_MODES, EditSettings, app_defaults)
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QPen, QColor, QIcon, QPainter, QPalette
+from PySide6.QtWidgets import QListWidget, QStyle, QStyledItemDelegate
 
-THUMB_W, THUMB_H = 200, 134      # Rahmen der Filmstreifen-Vorschau (Hoch- und Querformat passen hinein)
+THUMB_W, THUMB_H = 150, 100      # Rahmen der Filmstreifen-Vorschau (Hoch- und Querformat passen hinein)
 
 
 TRASH_DIR = "_TRASH"
@@ -42,9 +18,9 @@ class ThumbDelegate(QStyledItemDelegate):
     """Filmstreifen-Kachel: nur die Vorschau; unter dem Mauszeiger erscheinen unten 5 Sterne und ein Papierkorb."""
     STAR_W = 21
 
-    def __init__(self, win):
-        super().__init__(win.list)
-        self.win = win
+    def __init__(self, view, meta: dict):
+        super().__init__(view)
+        self.meta = meta                 # {Pfad: {rating, flag}} - dasselbe dict wie im Dokument
         self.hover = None            # (Zeile, Sternindex 0..5 oder -1, ueber Papierkorb)
 
     @staticmethod
@@ -79,7 +55,7 @@ class ThumbDelegate(QStyledItemDelegate):
 
     def paint(self, p, opt, index):
         path = index.data(Qt.UserRole)
-        m = self.win.meta.get(path, {})
+        m = self.meta.get(path, {})
         trashed = is_trashed(path)
         r = opt.rect
         pal = opt.palette
@@ -128,3 +104,57 @@ class ThumbDelegate(QStyledItemDelegate):
             p.drawText(QRect(t.left() + 6, t.bottom() - 24, t.width() - 12, 22), Qt.AlignLeft | Qt.AlignVCenter,
                        "★" * rating)
         p.restore()
+
+
+class FilmStrip(QListWidget):
+    """Waagerechter Filmstreifen am unteren Fensterrand. Sterne/Papierkorb der Kachel unter dem Mauszeiger sind klickbar."""
+    rate = Signal(str, int)          # Pfad, Sterne (0 = loeschen)
+    trashToggled = Signal(str)       # Pfad
+
+    def __init__(self, meta: dict):
+        super().__init__()
+        self.setFlow(QListWidget.LeftToRight)
+        self.setWrapping(False)
+        self.setSelectionMode(QListWidget.ExtendedSelection)
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
+        self.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setUniformItemSizes(True)
+        self.setSpacing(4)
+        self.setIconSize(QSize(THUMB_W, THUMB_H))
+        self.setFixedHeight(THUMB_H + 16 + 22)
+        self.delegate = ThumbDelegate(self, meta)
+        self.setItemDelegate(self.delegate)
+
+    def _hit(self, ev):
+        it = self.itemAt(ev.position().toPoint())
+        if it is None:
+            return None, None, None
+        return it, self.indexFromItem(it), self.delegate.hit(self.visualItemRect(it), ev.position().toPoint())
+
+    def mouseMoveEvent(self, ev):
+        d = self.delegate
+        it, idx, h = self._hit(ev)
+        new = None if it is None else (idx.row(), h[1] - 1 if h and h[0] == "star" else -1, bool(h and h[0] == "trash"))
+        if new != d.hover:
+            d.hover = new
+            self.viewport().update()
+        super().mouseMoveEvent(ev)
+
+    def mousePressEvent(self, ev):
+        it, _idx, h = self._hit(ev)
+        if h and ev.button() == Qt.LeftButton:
+            path = it.data(Qt.UserRole)
+            if h[0] == "star":
+                self.rate.emit(path, h[1])
+            else:
+                self.trashToggled.emit(path)
+            return
+        super().mousePressEvent(ev)
+
+    def leaveEvent(self, ev):
+        if self.delegate.hover:
+            self.delegate.hover = None
+            self.viewport().update()
+        super().leaveEvent(ev)

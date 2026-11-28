@@ -1,8 +1,8 @@
 import sys; sys.path.insert(0, "/Users/leonkreutzer/Downloads/fujisim")
 import numpy as np
-from fujisim import flog
-from fujisim.pipeline import process_region, Ctx
-from fujisim.settings import EditSettings
+from fujisim.core import luts
+from fujisim.core.pipeline import process_region, Ctx
+from fujisim.core.settings import EditSettings
 C = "/Users/leonkreutzer/Downloads/fujisim/calibration/cache/%s_%02d.npy"
 LUMA = np.array([.2126, .7152, .0722], np.float32)
 
@@ -21,7 +21,7 @@ def render(lin16, sim, ev, **kw):
     s = EditSettings(sim=sim, auto_exposure=False, exposure=ev, sharpness=-1.6, **kw)
     h, w = lin16.shape[:2]
     ctx = Ctx(w / 6000, w, h, 0, 0, 1, 1.0, None)
-    return process_region(lin16.astype(np.float32) / 65535, s, ctx, flog.official_lut(sim))
+    return process_region(lin16.astype(np.float32) / 65535, s, ctx, luts.official_lut(sim))
 
 def fit_ev(lin16, ref, sim, lo=-3.0, hi=3.0, **kw):
     """EV mit kleinstem mittleren Luma-Fehler (Mitte des Bildes)."""

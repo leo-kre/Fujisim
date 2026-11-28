@@ -2,9 +2,9 @@ import sys, io, glob, os
 sys.path.insert(0, "/Users/leonkreutzer/Downloads/fujisim")
 import numpy as np, rawpy
 from PIL import Image
-from fujisim import raw_io
-from fujisim.engine import ImageSession
-from fujisim.settings import EditSettings
+from fujisim.core import raw_io
+from fujisim.core.session import ImageSession
+from fujisim.core.settings import EditSettings
 L = np.array([.2126, .7152, .0722], np.float32)
 print("camera_gain Fuji-RAFs:", [f"{raw_io.camera_gain('/Users/leonkreutzer/Downloads/fujisim/refs/xt2/fujifilm_x_t2_%02d.raf' % n)[0]:.2f}" for n in (1, 4, 7)], "(ISO200 -> 2^1.12=2.17, ISO100 -> 1.09)")
 files = [f for f in sorted(glob.glob(os.path.expanduser("~/Library/Mobile Documents/com~apple~CloudDocs/Fotos/**/*.ARW"), recursive=True)) if not raw_io.is_dataless(f)][::25][:16]

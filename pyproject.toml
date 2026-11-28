@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-fujisim = "fujisim.gui:main"
+fujisim = "fujisim.ui.app:main"
 fujisim-cli = "fujisim.cli:main"
 
 [build-system]

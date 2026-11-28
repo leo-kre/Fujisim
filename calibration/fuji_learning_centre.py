@@ -35,9 +35,9 @@ def deltaE_ciede2000(a, b):
     Sc, Sh = 1 + 0.045 * Cpb, 1 + 0.015 * Cpb * T
     Rt = -2 * np.sqrt(Cpb ** 7 / (Cpb ** 7 + 25 ** 7)) * np.sin(np.radians(60 * np.exp(-((hb - 275) / 25) ** 2)))
     return np.sqrt((dL / Sl) ** 2 + (dC / Sc) ** 2 + (dH / Sh) ** 2 + Rt * (dC / Sc) * (dH / Sh))
-from fujisim import pipeline, flog
-from fujisim.settings import EditSettings
-from fujisim.pipeline import Ctx
+from fujisim.core import pipeline, luts
+from fujisim.core.settings import EditSettings
+from fujisim.core.pipeline import Ctx
 
 D = os.environ.get("FUJI_SIM_REF", os.environ["TMPDIR"] + "/fx")   # Ordner mit provia.jpg, velvia.jpg, ... (Fujifilm-Learning-Centre-Bilder)
 N = 33
@@ -49,7 +49,7 @@ def fwd(lin_flat, sim, extra=None):
     s = EditSettings(sim=sim, auto_exposure=False, **(extra or {}))
     a = lin_flat.reshape(1, -1, 3) if lin_flat.ndim == 2 else lin_flat
     ctx = Ctx(1, a.shape[1], a.shape[0], 0, 0, gain=1.0)
-    return pipeline.process_region(a, s, ctx, flog.official_lut(sim), None).astype(np.float32)
+    return pipeline.process_region(a, s, ctx, luts.official_lut(sim), None).astype(np.float32)
 
 def load(n, size=216):
     im = Image.open(f'{D}/{n}.jpg').convert('RGB').resize((size, size), Image.LANCZOS)

@@ -3,8 +3,8 @@ import sys, time
 sys.path.insert(0, "/Users/leonkreutzer/Downloads/fujisim")
 import numpy as np
 from PIL import Image, ImageOps
-from fujisim import raw_io
-from fujisim.effects import resize_ch
+from fujisim.core import raw_io
+from fujisim.core.stages.effects import resize_ch
 D = "/Users/leonkreutzer/Downloads/fujisim/refs/xt2/fujifilm_x_t2_%02d.%s"
 C = "/Users/leonkreutzer/Downloads/fujisim/calibration/cache/%s_%02d.npy"
 LONG = 1500

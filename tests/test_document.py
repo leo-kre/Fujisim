@@ -1,0 +1,191 @@
+"""Dokument-/Persistenz-/LUT-Tests (ohne GUI)."""
+import json
+import os
+import tempfile
+import unittest
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+
+from fujisim.core import luts
+from fujisim.core.settings import GEOMETRY_KEYS, EditSettings, app_defaults
+from fujisim.files import recipe
+from fujisim.files.store import Store, sidecar_path
+from fujisim.ui import document as docops
+from fujisim.ui.document import Document
+from fujisim.ui.library import visible
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class FakeQs:
+    def __init__(self):
+        self.d = {}
+
+    def value(self, k, default=None):
+        return self.d.get(k, default)
+
+    def setValue(self, k, v):
+        self.d[k] = v
+
+    def sync(self):
+        pass
+
+
+def doc_with(*paths):
+    d = Document()
+    for p in paths:
+        d.add(p, app_defaults())
+    d.current = paths[0]
+    return d
+
+
+class UndoTests(unittest.TestCase):
+    def test_undo_redo_and_merge(self):
+        d = doc_with("a")
+        d.checkpoint("contrast")
+        d.cur.contrast = 10
+        d.checkpoint("contrast")          # innerhalb 0.8 s: gleicher Schritt
+        d.cur.contrast = 20
+        self.assertEqual(len(d.undo_stacks["a"]), 1)
+        self.assertEqual(d.undo(), 0)
+        self.assertEqual(d.cur.contrast, 0.0)
+        self.assertTrue(d.redo())
+        self.assertEqual(d.cur.contrast, 20.0)
+        self.assertIsNone(Document().undo())
+
+    def test_depth_capped(self):
+        d = doc_with("a")
+        for i in range(150):
+            d.checkpoint()
+        self.assertEqual(len(d.undo_stacks["a"]), docops.UNDO_DEPTH)
+
+
+class TransferTests(unittest.TestCase):
+    def test_keeps_geometry_local_and_optionally_wb(self):
+        src = EditSettings(sim="Velvia", exposure=1.0, wb_mode="Daylight", rot90=0)
+        dst = EditSettings(rot90=1, exposure=-1.0, wb_mode="Shade", masks=[{"kind": "radial"}])
+        new = docops.transfer(src, dst, keep_per_image=False)
+        self.assertEqual((new.sim, new.exposure, new.wb_mode), ("Velvia", 1.0, "Daylight"))
+        self.assertEqual((new.rot90, new.masks), (1, [{"kind": "radial"}]))
+        keep = docops.transfer(src, dst, keep_per_image=True)
+        self.assertEqual((keep.exposure, keep.wb_mode), (-1.0, "Shade"))
+
+    def test_send_and_paste(self):
+        d = doc_with("a", "b")
+        d.cur.sim = "Velvia"
+        self.assertEqual(d.send(["a", "b"], False), 1)
+        self.assertEqual(d.settings["b"].sim, "Velvia")
+        d.copy_current()
+        d.cur.sim = "Astia"
+        self.assertTrue(d.paste(False))
+        self.assertEqual(d.cur.sim, "Velvia")
+
+
+class BeforeTests(unittest.TestCase):
+    def test_before_drops_edits_keeps_exposure_wb_geometry(self):
+        s = EditSettings(sim="Classic Chrome", grain_effect="Strong", contrast=50, exposure=0.7, auto_exposure=False,
+                         wb_mode="Custom", wb_gain_r=1.3, wb_gain_b=0.8, wb_shift_r=4, angle=3.0, rot90=1,
+                         masks=[{"kind": "radial"}], hsl={"Rot": [1, 2, 3]})
+        b = docops.before_settings(s)
+        self.assertEqual((b.sim, b.grain_effect, b.contrast, b.masks, b.hsl, b.wb_shift_r), ("Neutral", "Off", 0.0, [], {}, 0.0))
+        self.assertEqual((b.exposure, b.auto_exposure, b.wb_mode, b.wb_gain_r, b.wb_gain_b), (0.7, False, "Custom", 1.3, 0.8))
+        for k in GEOMETRY_KEYS:
+            self.assertEqual(getattr(b, k), getattr(s, k))
+
+
+class GeometryOpsTests(unittest.TestCase):
+    def test_rotate_four_times_is_identity(self):
+        s = EditSettings(crop_x=0.1, crop_y=0.2, crop_w=0.5, crop_h=0.4)
+        for _ in range(4):
+            docops.rotate90(s, 1)
+        self.assertEqual((s.rot90, round(s.crop_x, 9), round(s.crop_y, 9), round(s.crop_w, 9), round(s.crop_h, 9)), (0, 0.1, 0.2, 0.5, 0.4))
+
+    def test_flip_twice_is_identity(self):
+        s = EditSettings(crop_x=0.1, crop_y=0.2, crop_w=0.5, crop_h=0.4, angle=5.0)
+        docops.flip(s, "h")
+        docops.flip(s, "h")
+        self.assertEqual((s.flip_h, round(s.crop_x, 9), s.angle), (False, 0.1, 5.0))
+
+    def test_reset_keeps_geometry_and_clears_local(self):
+        old = EditSettings(rot90=1, masks=[1], sim="Velvia")
+        new = docops.reset_settings(old)
+        self.assertEqual((new.rot90, new.masks, new.sim), (1, [], "Provia"))
+
+
+class FilterTests(unittest.TestCase):
+    def test_filters(self):
+        self.assertTrue(visible(0, 0, "", False))
+        self.assertFalse(visible(0, 0, "", True))
+        self.assertTrue(visible(3, 4, "", False) and not visible(3, 2, "", False))
+        self.assertTrue(visible(6, 0, "pick", False) and visible(7, 0, "reject", False))
+        self.assertFalse(visible(8, 0, "reject", False))
+        self.assertTrue(visible(9, 0, "", True) and not visible(9, 0, "", False))
+
+
+class StoreTests(unittest.TestCase):
+    def test_sidecar_roundtrip_and_default_removal(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = os.path.join(t, "x.jpg")
+            Path(p).write_bytes(b"x")
+            qs = FakeQs()
+            st = Store(qs)
+            s = app_defaults()
+            s.contrast = 33.0
+            st.save({p: s}, {p: {"rating": 3, "flag": "pick"}}, [p])
+            sc = json.loads(Path(sidecar_path(p)).read_text())
+            self.assertEqual(sc["version"], 1)
+            self.assertEqual(sc["meta"], {"rating": 3, "flag": "pick"})
+            s2, m2 = Store(qs).load(p)
+            self.assertEqual(asdict(s2), asdict(s))
+            self.assertEqual(m2, {"rating": 3, "flag": "pick"})
+            # zurueck auf Standard ohne Meta -> Sidecar und Eintraege verschwinden
+            st.save({p: app_defaults()}, {p: {}}, [p])
+            self.assertFalse(os.path.exists(sidecar_path(p)))
+            self.assertNotIn(p, json.loads(qs.d["edits"]))
+
+    def test_session(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = os.path.join(t, "a.jpg")
+            Path(p).write_bytes(b"x")
+            st = Store(FakeQs())
+            st.save_session([p, "/nope/missing.jpg"], p)
+            self.assertEqual(st.session(), ([p], p))
+
+
+class LutTests(unittest.TestCase):
+    def setUp(self):
+        os.environ["FUJISIM_LUT_DIR"] = str(ROOT / "luts")
+        luts._listing.clear()
+
+    def test_available_does_not_parse(self):
+        luts._mem.clear()
+        self.assertTrue(luts.available("Classic Chrome"))
+        self.assertIn("Provia", luts.available_sims())
+        self.assertFalse(luts.available("Neutral"))
+        self.assertEqual(luts._mem, {})            # nichts geparst
+
+    def test_cache_equals_text_parse(self):
+        path = str(ROOT / "luts" / "ASTIA.cube")
+        ref = luts.parse_cube(path)
+        luts.load_cube(path)                       # schreibt Cache
+        cached = luts.load_cube(path)              # liest Cache
+        np.testing.assert_array_equal(cached.table, ref.table)
+        np.testing.assert_array_equal(cached.dmin, ref.dmin)
+        self.assertEqual(cached.size, 65)
+
+
+class RecipeTests(unittest.TestCase):
+    def test_fluorescent_digit_only_from_name(self):
+        s, _, _ = recipe.apply_recipe(EditSettings(), "White Balance: Fluorescent 1, +3 Red & -2 Blue")
+        self.assertEqual(s.wb_mode, "Fluorescent 1")
+        self.assertEqual((s.wb_shift_r, s.wb_shift_b), (3.0, -2.0))
+        s, _, _ = recipe.apply_recipe(EditSettings(), "White Balance: Fluorescent 3")
+        self.assertEqual(s.wb_mode, "Fluorescent 3")
+        s, _, _ = recipe.apply_recipe(EditSettings(), "White Balance: Fluorescent 2, +1 Red")
+        self.assertEqual(s.wb_mode, "Fluorescent 2")
+
+
+if __name__ == "__main__":
+    unittest.main()

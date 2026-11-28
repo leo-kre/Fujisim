@@ -3,7 +3,7 @@ sys.path.insert(0, "/Users/leonkreutzer/Downloads/fujisim"); sys.path.insert(0, 
 import numpy as np, rawpy
 from PIL import Image, ImageOps
 from fuji_exif import describe
-from fujisim.effects import resize_ch
+from fujisim.core.stages.effects import resize_ch
 D = "/Users/leonkreutzer/Downloads/fujisim/refs/xt2/fujifilm_x_t2_%02d.raf"
 C = "/Users/leonkreutzer/Downloads/fujisim/calibration/cache/%s_%02d.npy"
 for n in range(1, 14):

@@ -1,5 +1,2 @@
-- [x] Make seperate pages for Base, Emulation, Effects. Create a tab bar in the editor pane with three symbols which then reveal the relevant effects
-- [x] Add the following recipes from fujixweekly: 1) https://fujixweekly.com/2020/06/09/fujifilm-x100v-film-simulation-recipe-fujicolor-superia-100/ 2) https://fujixweekly.com/2021/05/16/fujifilm-x100v-x-trans-iv-film-simulation-recipe-fujicolor-pro-400h/ 3) https://fujixweekly.com/2021/05/16/fujifilm-x100v-x-trans-iv-film-simulation-recipe-fujicolor-pro-400h/
-- [x] Add this recipe: https://filmsimrecipes.com/project/classic-cuban-neg/
-- [x] Cleanup the presets. Remove ones with similar settings (rather keep those imitating real film stocks instead of custom ones like "summer candy" or so)
-- [ ] Add "v" as a shortcut for "Vorher"
+- [x] Rework the whole codebase. The code was added piece by piece but never truly reworked. This resulted in a messy codebase with long loading times. Your goal is to rewrite the whole codebase from the ground up whilst keeping all functionality **and** color effects/pipelines/production. For this look at https://greycard.org as a layout and style template, do **not** copy any features from it.
+- [x] Add v as a new shortcut for showing the image before all edits

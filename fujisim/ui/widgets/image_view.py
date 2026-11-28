@@ -1,34 +1,10 @@
 """Bildanzeige mit Zoom/Pan, Zuschnitt-, Masken- und Retusche-Overlay."""
 from __future__ import annotations
 
-from __future__ import annotations
-import gc
 import math
-import shutil
-from dataclasses import asdict
-import json
-import os
-import sys
-import threading
-import time
-from pathlib import Path
-import numpy as np
-from PySide6.QtCore import QBuffer, QEvent, QPoint, QPointF, QRect, QSettings, QObject, QRectF, QSize, QRunnable, Qt, QThread, QThreadPool, QTimer, Signal
-from PySide6.QtGui import (QAction, QBrush, QConicalGradient, QCursor, QColorSpace, QFont, QKeySequence, QPen, QPolygonF,
-                           QRadialGradient, QShortcut, QColor, QIcon, QImage, QImageReader, QPainter, QPalette, QPixmap,
-                           QSurfaceFormat)
-from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressDialog,
-    QInputDialog, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSplitter, QVBoxLayout, QWidget, QDialog,
-    QDialogButtonBox, QGridLayout, QSpinBox, QLineEdit, QProgressBar, QStyle, QStyledItemDelegate, QTabBar, QStackedWidget,
-)
-from .. import raw_io
-from .. import adjust, flog, icc, naming, geometry, grading, pipeline, presets, recipe
-from ..engine import ImageSession, export_file, resize_zoom
-from ..film import FILMS
-from ..settings import (DR_CHOICES, EFFECT_CHOICES, GEOMETRY_KEYS, LOCAL_KEYS, GRAIN_SIZES, MONO_FILTERS_LIST, PER_IMAGE_KEYS,
-                       WB_MODES, EditSettings, app_defaults)
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QCursor, QPen, QColor, QPainter
+from PySide6.QtWidgets import QWidget
 
 
 class ImageView(QWidget):
@@ -56,6 +32,7 @@ class ImageView(QWidget):
         self.sel_mask = -1
         self.spots = []
         self.split = False
+        self.badge = ""               # kleine Marke oben links, z. B. "VORHER"
         self.setMinimumSize(400, 300)
         self.setMouseTracking(True)
         self.crop_mode = False
@@ -153,6 +130,17 @@ class ImageView(QWidget):
         if self.split:
             p.setPen(QPen(QColor(255, 255, 255, 200), 1.5))
             p.drawLine(self.width() // 2, 0, self.width() // 2, self.height())
+        if self.badge:
+            f = p.font()
+            f.setBold(True)
+            f.setPointSizeF(max(f.pointSizeF(), 9))
+            p.setFont(f)
+            r = QRectF(12, 12, p.fontMetrics().horizontalAdvance(self.badge) + 20, 24)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 170))
+            p.drawRoundedRect(r, 4, 4)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(r, Qt.AlignCenter, self.badge)
 
     # -- Lokale Korrekturen: Overlay + Bedienung
     def _w(self, fx, fy):

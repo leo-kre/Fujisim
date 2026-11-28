@@ -30,14 +30,33 @@ def _path(name: str) -> Path:
     return preset_dir() / f"{_slug(name)}.json"
 
 
-def list_presets() -> list[str]:
+_scan_cache: dict = {}      # Ordner -> (mtime_ns, [(Pfad, Daten)]) - Ordner einmal lesen statt je Zugriff
+
+
+def _scan() -> list[tuple[Path, dict]]:
+    d = preset_dir()
+    mt = d.stat().st_mtime_ns
+    hit = _scan_cache.get(d)
+    if hit and hit[0] == mt:
+        return hit[1]
     out = []
-    for f in preset_dir().glob("*.json"):
+    for f in d.glob("*.json"):
         try:
-            out.append(json.loads(f.read_text())["name"])
+            data = json.loads(f.read_text())
+            data["name"]
         except Exception:  # noqa: BLE001
             continue
-    return sorted(out, key=str.lower)
+        out.append((f, data))
+    _scan_cache[d] = (mt, out)
+    return out
+
+
+def _invalidate() -> None:
+    _scan_cache.clear()
+
+
+def list_presets() -> list[str]:
+    return sorted((data["name"] for _f, data in _scan()), key=str.lower)
 
 
 def exists(name: str) -> bool:
@@ -45,12 +64,9 @@ def exists(name: str) -> bool:
 
 
 def _find(name: str) -> Path | None:
-    for f in preset_dir().glob("*.json"):
-        try:
-            if json.loads(f.read_text())["name"].lower() == name.strip().lower():
-                return f
-        except Exception:  # noqa: BLE001
-            continue
+    for f, data in _scan():
+        if data["name"].lower() == name.strip().lower():
+            return f
     return None
 
 
@@ -70,6 +86,7 @@ def save(name: str, s: EditSettings, source: str = "", note: str = "", overwrite
         except Exception:  # noqa: BLE001
             pass
     path = old or _path(name)
+    _invalidate()
     path.write_text(json.dumps({
         "name": name if old is None else meta_old.get("name", name),
         "source": source or meta_old.get("source", ""),
@@ -80,10 +97,10 @@ def save(name: str, s: EditSettings, source: str = "", note: str = "", overwrite
 
 
 def load(name: str) -> dict:
-    f = _find(name)
-    if f is None:
-        raise KeyError(name)
-    return json.loads(f.read_text())
+    for _f, data in _scan():
+        if data["name"].lower() == name.strip().lower():
+            return data
+    raise KeyError(name)
 
 
 def delete(name: str) -> bool:
@@ -91,6 +108,7 @@ def delete(name: str) -> bool:
     if f is None:
         return False
     f.unlink()
+    _invalidate()
     return True
 
 

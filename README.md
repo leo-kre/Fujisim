@@ -24,7 +24,7 @@ Python und Qt ignorieren sie dann. Abhilfe: die Umgebung außerhalb von iCloud a
   Pipeline: Sony-RAW (ProPhoto, linear) → F-Gamut C → F-Log2 (Formel & Primärfarben aus dem
   Fujifilm-Datenblatt, 18 % Grau = Code 400) → LUT.
 - **Näherungen** (kein LUT vorhanden): Neutral, Pro Neg. Hi, Nostalgic Neg., Monochrome.
-- Anderer LUT-Ordner: Toolbar „Fuji-LUT-Ordner…“ oder `FUJISIM_LUT_DIR`.
+- Anderer LUT-Ordner: Kopfleiste „LUT-Ordner…“ oder `FUJISIM_LUT_DIR`. Geparste LUTs liegen als Binär-Cache in `~/Library/Caches/fujisim/luts` (das Text-Parsen passiert nur einmal je Datei).
   Die LUTs gehören Fujifilm – nicht weitergeben.
 
 ## Kamera-Einstellungen
@@ -55,7 +55,7 @@ Zusätze (nicht in der Kamera): Halation, Bloom, Vignette, Kontrast, Intensität
 - Räder und Kurven gehören zum Look: sie werden in Presets gespeichert (Zuschnitt/Drehung nicht).
 
 ## Presets
-Im Panel oben: Preset wählen (wendet es auf das aktuelle Bild an, Belichtung bleibt), **Speichern als…**
+In der linken Leiste: Preset wählen (wendet es auf das aktuelle Bild an, Belichtung bleibt), **Speichern als…**
 (fragt bei vorhandenem Namen nach, ob überschrieben wird), **Überschreiben** (ersetzt das gewählte Preset
 durch die aktuellen Werte), **Löschen**. Presets liegen als JSON in `presets/` (`FUJISIM_PRESET_DIR` ändert den Ort).
 Beim ersten Start werden 12 Rezepte von fujixweekly.com angelegt (Quelle/Hinweise stehen als Tooltip):
@@ -90,7 +90,7 @@ uv run python -m fujisim.cli foto.ARW --sim "Classic Chrome" --preset preset.jso
 - **Exakt:** Look-Kurven/Farben der Simulationen (offizielle LUTs), F-Log2/F-Gamut-C-Mathematik.
 - **Näherung:** Die Wirkung der Zahlenwerte (Highlight/Shadow Tone, Color, Clarity, Sharpness, NR, Grain,
   Color Chrome, DR200/400, WB-Presets in Kelvin, WB Shift) – Fuji veröffentlicht diese Kurven nicht.
-  Skalen und Namen sind identisch, die Stärke ist nach Augenmaß abgestimmt (siehe `pipeline.py`).
+  Skalen und Namen sind identisch, die Stärke ist nach Augenmaß abgestimmt (siehe `core/pipeline.py`).
 - Sony-Sensor ≠ Fuji-Sensor, Belichtung wird per Auto-Belichtung geschätzt: Feintuning per Belichtungskorrektur.
 
 ## Performance / Speicher (Kernsystem)
@@ -103,19 +103,39 @@ uv run python -m fujisim.cli foto.ARW --sim "Classic Chrome" --preset preset.jso
 - Während des Ziehens an Reglern/Zoom wird in reduzierter Qualität gerendert, danach in voller.
 - Pixelarbeit läuft in parallelen numba-Kernen; Export arbeitet kachelweise (geringer Speicherbedarf).
 
-## Neu: Bedienung & Bearbeitung
-Das Panel ist in 7 einklappbare Kategorien gruppiert (Start: alle eingeklappt): **Look (Fuji)**, **Licht & Weißabgleich**, **Farbe**,
-**Detail & Rauschen**, **Effekte**, **Objektiv & Geometrie**, **Lokal & Retusche**.
+## Oberfläche
+Aufbau (Layout und Stil angelehnt an greycard.org, ohne dessen Funktionen): Kopfleiste · links Bibliothek-Filter, Presets und Aktionen ·
+in der Mitte das Bild · rechts Histogramm und Reiter **Look**, **Entwickeln**, **Effekte**, **Geometrie**, **Lokal**, **Retusche** ·
+unten der Filmstreifen. Die Reiter werden erst beim ersten Öffnen aufgebaut (kurze Startzeit).
 - **Rückgängig/Wiederholen** (Strg/Cmd+Z, +Shift): pro Bild, Reglerziehen zählt als ein Schritt.
+- **Vorher ansehen:** `V` gedrückt halten zeigt das Bild vor allen Bearbeitungen (Neutral-Look; Belichtung, Weißabgleich und
+  Zuschnitt/Drehung bleiben, damit der Ausschnitt nicht springt). Loslassen = zurück. Derselbe Effekt: Knopf „Vorher“ links.
 - **↑/↓** schalten das zuletzt benutzte Auswahlmenü durch (←/→ wechseln das Bild).
 - **Licht**: Lichter-/Schatten-Regler (lokal, Maske aus unscharfer Helligkeit). **HSL-Mixer** (8 Farbbänder: Farbton/Sättigung/Luminanz).
 - **Weißabgleich**: Pipette (`W`, Größe wählbar), **Auto** (Grau-Welt), Modus „Custom“.
 - **Rauschen**: Farbrauschen (wavelet-basiert, wie darktable „astrophoto denoise“), Helligkeitsrauschen, Hot-Pixel. Export misst das Rauschen global (nicht je Kachel).
 - **Objektiv (manuell)**: Vignettierung, Verzeichnung, Farbsäume. (Keine Lensfun-Datenbank eingebunden.)
-- **Lokal**: Verlaufs-, Radial- und Pinselmasken mit Belichtung/Temperatur/Tint/Sättigung. **Retusche**: Stempel (Heilen/Klonen, `S`).
+- **Lokal**: Verlaufs-, Radial-, Ellipsen- und Pinselmasken mit Belichtung/Temperatur/Tint/Sättigung. **Retusche**: Stempel (Heilen/Klonen, `S`).
   Masken und Stempel gelten pro Bild (nicht in Presets / „Apply to all“).
-- **Filmstreifen**: Sterne (Strg/Cmd+1…5), Pick `P`, Ablehnen `X`, Filter. Mehrfachauswahl + „Auf Auswahl“, Kopieren/Einfügen (Strg/Cmd+Shift+C/V).
+- **Filmstreifen**: Sterne (Strg/Cmd+0…5, 0 = löschen), Pick `P`, Ablehnen `X`, Entf = in `_TRASH`, Filter. Mehrfachauswahl + „Auf Auswahl“, Kopieren/Einfügen (Strg/Cmd+Shift+C/V).
 - **Sidecar** `<Bild>.fujisim.json`: Bearbeitung und Bewertung wandern mit dem Bild.
 - **Ansicht**: Vorher/Nachher-Teilung (`\`), Clipping-Warnung (`J`), 100 %-Lupe (`1`), Hell/Dunkel, Tastenkürzel (`F1`).
 - **Export**: Warteschlange (mehrere Aufträge nacheinander, Abbrechen), Dateiname-Vorlage (`{name} {sim} {n} {date}`), Export-Presets, Farbraum sRGB / Display P3 / Adobe RGB mit eingebettetem ICC-Profil.
-- Tests: `uv run python -m unittest discover -s tests -v`
+
+## Projektstruktur
+```
+fujisim/
+  core/    Bildverarbeitung ohne Qt: settings, color (Matrizen, Luma), looks (parametrische Filme), luts (.cube + Cache),
+           kernels (numba), pipeline (process_region), session (Pyramide, Ausschnitt-Rendering), raw_io, icc,
+           stages/ (tone-Kurven in pipeline; local: Masken/HSL/Objektiv, denoise, effects, grading, geometry)
+  files/   Dateiformate ohne Qt: presets, recipe, naming, export (kachelweise), store (Sidecar + QSettings), default_presets
+  ui/      Oberfläche: window (Zusammensetzung + Kürzel), document (Undo, Übertragen, Vorher), editor (Bearbeitungslogik),
+           renderer (Laden/Rendern), library (Dateien, Filter, Papierkorb, Sitzung), exporting, panels (Reiter), theme,
+           widgets/ (Bildansicht, Histogramm, Kurve, Farbrad, Filmstreifen, Abschnitt, Export-Dialog)
+  cli.py   Batch-Export
+tests/     test_core, test_document, test_golden (Farb-Pipeline gegen gespeicherte Referenzbilder, ±1 LSB)
+```
+- **Startzeit:** scipy und numba werden erst beim ersten Rendern geladen (numba-Kernel wärmen im Hintergrund vor); Fuji-LUTs werden nur
+  geparst, wenn ein Look sie braucht – die Verfügbarkeit prüft nur, ob die Datei existiert.
+- **Regression:** `tests/make_golden.py` erzeugt die Referenzen (nur bewusst ausführen, wenn sich Farben absichtlich ändern).
+- Tests: `uv run python -m pytest tests -q`

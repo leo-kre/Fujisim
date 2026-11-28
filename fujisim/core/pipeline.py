@@ -5,6 +5,7 @@ Ausgabemassstab (ctx.long_px) -> Vorschau, Zoom und Export sehen gleich aus.
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -118,8 +119,18 @@ def margin_px(s: EditSettings, long_px: float) -> int:
     return m
 
 
+# numba (Threading-Layer "workqueue") ist nicht threadsicher: Vorschau-Render, Export und Warm-up duerfen die
+# parallelen Kernel nie gleichzeitig starten.
+_KERNEL_LOCK = threading.Lock()
+
+
 def process_region(lin: np.ndarray, s: EditSettings, ctx: Ctx, fuji_lut=None, custom_lut=None) -> np.ndarray:
     """lin: float32 (h,w,3) linear ProPhoto im Ausgabemassstab. -> uint8 (h,w,3)."""
+    with _KERNEL_LOCK:
+        return _process_region(lin, s, ctx, fuji_lut, custom_lut)
+
+
+def _process_region(lin, s, ctx, fuji_lut, custom_lut):
     from . import kernels          # numba erst beim ersten Rendern laden
     h, w, _ = lin.shape
     look = FILMS.get(s.sim, FILMS["Neutral"]).scaled(s.intensity)

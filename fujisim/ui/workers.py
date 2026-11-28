@@ -1,36 +1,18 @@
 """Hintergrund-Threads: Laden/Rendern (Worker), Vorschau-Thumbnails (ThumbWorker), Export (ExportTask)."""
 from __future__ import annotations
 
-from __future__ import annotations
-import gc
-import math
-import shutil
-from dataclasses import asdict
-import json
 import os
-import sys
 import threading
 import time
 from pathlib import Path
 import numpy as np
-from PySide6.QtCore import QBuffer, QEvent, QPoint, QPointF, QRect, QSettings, QObject, QRectF, QSize, QRunnable, Qt, QThread, QThreadPool, QTimer, Signal
-from PySide6.QtGui import (QAction, QBrush, QConicalGradient, QCursor, QColorSpace, QFont, QKeySequence, QPen, QPolygonF,
-                           QRadialGradient, QShortcut, QColor, QIcon, QImage, QImageReader, QPainter, QPalette, QPixmap,
-                           QSurfaceFormat)
-from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressDialog,
-    QInputDialog, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSplitter, QVBoxLayout, QWidget, QDialog,
-    QDialogButtonBox, QGridLayout, QSpinBox, QLineEdit, QProgressBar, QStyle, QStyledItemDelegate, QTabBar, QStackedWidget,
-)
-from .. import raw_io
-from .. import adjust, flog, icc, naming, geometry, grading, pipeline, presets, recipe
-from ..engine import ImageSession, export_file, resize_zoom
-from ..film import FILMS
-from ..settings import (DR_CHOICES, EFFECT_CHOICES, GEOMETRY_KEYS, LOCAL_KEYS, GRAIN_SIZES, MONO_FILTERS_LIST, PER_IMAGE_KEYS,
-                       WB_MODES, EditSettings, app_defaults)
-
-from .thumb_delegate import THUMB_W, THUMB_H
+from PySide6.QtCore import QBuffer, QObject, QSize, QRunnable, Qt, QThread, Signal
+from PySide6.QtGui import QColorSpace, QImage, QImageReader
+from ..core import raw_io
+from ..core.session import ImageSession
+from ..files import naming
+from ..files.export import export_file
+from .widgets.filmstrip import THUMB_H, THUMB_W
 
 
 def to_qimage(arr: np.ndarray) -> QImage:
@@ -135,27 +117,36 @@ class ThumbWorker(QThread):
         self.paths = paths
 
     def run(self):
+        want = QSize(THUMB_W * 2, THUMB_H * 2)
         for p in self.paths:
             if self.isInterruptionRequested():
                 return
-            data = raw_io.thumb_bytes(p)
-            if not data:
-                continue
-            buf = QBuffer()
-            buf.setData(data)
-            buf.open(QBuffer.ReadOnly)
-            rd = QImageReader(buf)
+            rd = None
+            buf = None
+            if raw_io.is_raw(p):
+                data = raw_io.thumb_bytes(p)
+                if not data:
+                    continue
+                buf = QBuffer()
+                buf.setData(data)
+                buf.open(QBuffer.ReadOnly)
+                rd = QImageReader(buf)
+            else:                      # normale Bilder: Qt skaliert beim Dekodieren (kein Voll-Decode ueber PIL)
+                rd = QImageReader(p)
             rd.setAutoTransform(True)
+            sz = rd.size()
+            if sz.isValid() and (sz.width() > want.width() or sz.height() > want.height()):
+                rd.setScaledSize(sz.scaled(want, Qt.KeepAspectRatio))
             img = rd.read()
             if not img.isNull():
-                self.thumb.emit(p, img.scaled(QSize(THUMB_W * 2, THUMB_H * 2), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self.thumb.emit(p, img.scaled(want, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
 class ExportTask(QRunnable):
     """Ein Exportauftrag. Mehrere Auftraege laufen nacheinander (Warteschlange des Thread-Pools)."""
 
-    def __init__(self, win, jobs, outdir, opt):
+    def __init__(self, sig, jobs, outdir, opt):
         super().__init__()
-        self.win, self.jobs, self.outdir, self.opt = win, jobs, outdir, opt
+        self.sig, self.jobs, self.outdir, self.opt = sig, jobs, outdir, opt
         self.cancel = False
 
     def run(self):
@@ -166,7 +157,7 @@ class ExportTask(QRunnable):
             if self.cancel:
                 break
             done = i - 1
-            self.win.sig.export_progress.emit(i - 1, os.path.basename(path))
+            self.sig.export_progress.emit(i - 1, os.path.basename(path))
             name = naming.render(o["template"], path, s, i)
             dst = Path(self.outdir) / f"{name}.{o['fmt']}"
             if not o["overwrite"]:
@@ -177,8 +168,8 @@ class ExportTask(QRunnable):
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{os.path.basename(path)}: {exc}")
             done = i
-            self.win.sig.export_progress.emit(i, os.path.basename(path))
-        self.win.sig.export_done.emit(done, errors)
+            self.sig.export_progress.emit(i, os.path.basename(path))
+        self.sig.export_done.emit(done, errors)
 
 class Signals(QObject):
     export_progress = Signal(int, str)
