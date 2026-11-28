@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, Qt, QTimer
 
 from ..core import raw_io
 from . import document as docops
-from .workers import Worker, to_qimage
+from .workers import FullLoader, Worker, to_qimage
 
 
 class RenderController(QObject):
@@ -26,7 +26,11 @@ class RenderController(QObject):
 
         self.worker = Worker()
         self.worker.loaded.connect(self.on_loaded)
-        self.worker.full_ready.connect(self.on_full_ready)
+        self.full = FullLoader()
+        self.full.draft_ready.connect(self.on_full_ready)
+        self.full.full_ready.connect(self.on_full_ready)
+        self.full.failed.connect(lambda m: win.statusBar().showMessage(f"Fehler: {m}", 10000))
+        self.full.start()
         self.worker.rendered.connect(self.on_rendered)
         self.worker.failed.connect(lambda m: win.statusBar().showMessage(f"Fehler: {m}", 10000))
         self.worker.start()
@@ -58,6 +62,7 @@ class RenderController(QObject):
         self.render_serial += 1
         self.win.view.clear("Lade…")
         self.load_serial += 1
+        self.full.invalidate(self.load_serial)
         self.worker.post_load(self.load_serial, path)
         self.load_t0 = time.perf_counter()
         self.load_cloud = raw_io.is_dataless(path)
@@ -70,6 +75,7 @@ class RenderController(QObject):
         self.session = None
         self.render_serial += 1
         self.load_serial += 1
+        self.full.invalidate(self.load_serial)
         self.win.view.clear(message)
 
     def _tick_loading(self) -> None:
@@ -88,6 +94,7 @@ class RenderController(QObject):
             return                                # veraltet -> sess wird freigegeben
         self.session = sess
         self.load_timer.stop()
+        self.full.post(serial, sess, self.win.library.neighbors(sess.path))
         self.win.ed.sync_view(True)
         self.request(False)
 

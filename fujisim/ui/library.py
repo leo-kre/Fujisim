@@ -190,6 +190,24 @@ class Library(QObject):
     def visible_paths(self) -> list[str]:
         return [p for p, it in self.items.items() if not it.isHidden() and not is_trashed(p)]
 
+    def neighbors(self, path: str, n: int = 1) -> list[str]:
+        """Naechstes/vorheriges sichtbares RAW (zum Vorentwickeln in den Cache), lokale Dateien zuerst naechste."""
+        it = self.items.get(path)
+        if it is None:
+            return []
+        row = self.strip.row(it)
+        out = []
+        for step in (1, -1):
+            k, found = row + step, 0
+            while 0 <= k < self.strip.count() and found < n:
+                other = self.strip.item(k)
+                p = other.data(Qt.UserRole)
+                if not other.isHidden() and not other.data(Qt.UserRole + 1) and raw_io.is_raw(p) and not raw_io.is_dataless(p):
+                    out.append(p)
+                    found += 1
+                k += step
+        return out
+
     def set_rating(self, r: int, path: str | None = None) -> None:
         path = path or self.doc.current
         if not path:

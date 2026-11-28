@@ -20,6 +20,7 @@ from .settings import EditSettings
 from .stages import denoise, geometry
 
 _pool = ThreadPoolExecutor(3)
+CAP_DEEP_ZOOM_MARGIN = True   # ab 2x Zoom nie mehr Kontextrand als bei 2x
 BILINEAR = Image.Resampling.BILINEAR
 
 
@@ -44,6 +45,7 @@ class ImageSession:
         self.ratio = None
         self.seed = seed_for(path)
         self.gain_info = ""
+        self.draft = False
         self.nr_stats = None       # global ueber 3x3 Stichproben gemessen (_ensure_nr_stats) -> Vorschau und Export gleich
         self._nr_key = None
 
@@ -62,10 +64,8 @@ class ImageSession:
         s._build(1)
         return s
 
-    def load_full(self) -> None:
-        """Volle Aufloesung nachladen (laeuft im Hintergrund)."""
-        rgb, ratio = raw_io._decode(self.path, half=False)
-        self.W, self.H = rgb.shape[1], rgb.shape[0]
+    def _install(self, rgb, ratio, draft: bool) -> None:
+        """Pyramide aus `rgb` bauen und atomar einsetzen."""
         lv = {0: rgb}
         a = rgb
         for k in range(1, 7):
@@ -73,12 +73,26 @@ class ImageSession:
                 break
             a = _down2(a)
             lv[k] = a
-        self.levels = lv  # atomar ersetzen
+        self.W, self.H = rgb.shape[1], rgb.shape[0]
         self.ratio = ratio
+        self.draft = draft
+        self._nr_key = None        # Rauschwerte neu messen: das Zwischenbild hatte anderes Rauschen
+        self.levels = lv  # atomar ersetzen
+
+    def load_draft(self) -> None:
+        """Schnelles Vollbild (bilineares Demosaicing): macht Zoom > 50 % sofort scharf genug, bis load_full fertig ist."""
+        rgb, ratio = raw_io.decode_draft(self.path)
+        self._install(rgb, ratio, draft=True)
+
+    def load_full(self, background: bool = False) -> None:
+        """Volle Aufloesung nachladen. `background`: Entwicklung im Unterprozess (Oberflaeche bleibt fluessig)."""
+        dec = raw_io.decode_background if background else raw_io._decode
+        rgb, ratio = dec(self.path, half=False)
+        self._install(rgb, ratio, draft=False)
 
     @property
     def has_full(self) -> bool:
-        return 0 in self.levels
+        return 0 in self.levels and not self.draft
 
     def _build(self, start: int) -> None:
         a = self.levels[start]
@@ -221,6 +235,10 @@ class ImageSession:
         cw, ch = min(cw, iw - X0), min(ch, ih - Y0)
         self._ensure_nr_stats(s, z, iw, ih)
         m = margin_px(s, max(Wz, Hz))
+        # Die Kontextraender (Unschaerfe-Effekte ~ lange Kante) wachsen mit dem Zoom - bei 8x waeren es ~80 MP fuer 1 MP
+        # Sichtbares. Ab dem Rand, der bei 2x noetig waere, aendert mehr Kontext das Bild um <= 1 Stufe (gemessen) -> kappen.
+        if CAP_DEEP_ZOOM_MARGIN and z > 2.0:
+            m = min(m, margin_px(s, 2.0 * max(self.W, self.H)))
         xa, ya = max(0, X0 - m), max(0, Y0 - m)
         if s.cnr > 0 or s.lnr > 0:       # Kachelursprung auf festes Raster -> identische Skalenzerlegung in allen Kacheln
             xa, ya = xa // 32 * 32, ya // 32 * 32

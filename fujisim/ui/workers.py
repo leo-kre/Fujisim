@@ -27,7 +27,6 @@ class Worker(QThread):
     neue Anfragen ersetzen alte, das Ergebnis veralteter Anfragen wird verworfen."""
 
     loaded = Signal(int, object)                # load_serial, session
-    full_ready = Signal(int)                    # load_serial
     rendered = Signal(int, int, object, object, float)   # load_serial, render_serial, uint8, meta, secs
     failed = Signal(str)
 
@@ -36,7 +35,6 @@ class Worker(QThread):
         self.cond = threading.Condition()
         self.load_req = None      # (serial, path)
         self.render_req = None    # dict
-        self.full_req = None      # (serial, session)
         self.current_load = 0
         self.quit_flag = False
 
@@ -45,7 +43,6 @@ class Worker(QThread):
             self.current_load = serial
             self.load_req = (serial, path)
             self.render_req = None
-            self.full_req = None
             self.cond.notify()
 
     def post_render(self, job):
@@ -56,7 +53,7 @@ class Worker(QThread):
     def stop(self):
         with self.cond:
             self.quit_flag = True
-            self.load_req = self.render_req = self.full_req = None
+            self.load_req = self.render_req = None
             self.current_load = -1
             self.cond.notify()
         if not self.wait(1500):          # steckt in einem langen Dekodier-/Lesevorgang
@@ -66,25 +63,20 @@ class Worker(QThread):
     def run(self):
         while True:
             with self.cond:
-                while not (self.load_req or self.render_req or self.full_req or self.quit_flag):
+                while not (self.load_req or self.render_req or self.quit_flag):
                     self.cond.wait()
                 if self.quit_flag:
                     return
                 if self.load_req:
                     kind, item, self.load_req = "load", self.load_req, None
-                elif self.render_req:
-                    kind, item, self.render_req = "render", self.render_req, None
                 else:
-                    kind, item, self.full_req = "full", self.full_req, None
+                    kind, item, self.render_req = "render", self.render_req, None
             try:
                 if kind == "load":
                     serial, path = item
                     sess = ImageSession.open_fast(path)
                     if serial == self.current_load:
                         self.loaded.emit(serial, sess)
-                        with self.cond:
-                            if serial == self.current_load and not self.load_req:
-                                self.full_req = (serial, sess)
                 elif kind == "render":
                     if item["load"] != self.current_load:
                         continue
@@ -97,16 +89,80 @@ class Worker(QThread):
                         out[:, cut:] = bef[:, cut:]
                     self.rendered.emit(item["load"], item["serial"], np.ascontiguousarray(out), item["meta"],
                                        time.perf_counter() - t0)
-                else:
-                    serial, sess = item
-                    if serial == self.current_load:
-                        sess.load_full()
-                        if serial == self.current_load:
-                            self.full_ready.emit(serial)
             except Exception as exc:  # noqa: BLE001
                 self.failed.emit(f"{type(exc).__name__}: {exc}")
             finally:
                 item = sess = out = None   # keine Referenz auf das letzte Bild festhalten
+
+class FullLoader(QThread):
+    """Entwickelt die volle Aufloesung in EINEM EIGENEN Thread: Rendern/Zoomen bleibt waehrenddessen fluessig
+    (der Render-Worker nutzt solange die halbe Aufloesung). Erst ein schnelles Vollbild-Zwischenbild, dann die echte
+    Entwicklung; danach werden Nachbarbilder in den Platten-Cache vorgeladen."""
+    draft_ready = Signal(int)                   # load_serial
+    full_ready = Signal(int)                    # load_serial
+    failed = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.cond = threading.Condition()
+        self.req = None                         # (serial, session, [Nachbarpfade])
+        self.latest = 0
+        self.quit_flag = False
+
+    def post(self, serial: int, sess, prefetch=()) -> None:
+        with self.cond:
+            self.latest = serial
+            self.req = (serial, sess, list(prefetch))
+            self.cond.notify()
+
+    def invalidate(self, serial: int) -> None:
+        """Neues Bild gewaehlt: laufende Arbeit am alten Bild ist nicht mehr gefragt."""
+        with self.cond:
+            self.latest = serial
+            self.req = None
+
+    def stop(self) -> None:
+        with self.cond:
+            self.quit_flag = True
+            self.req = None
+            self.cond.notify()
+        if not self.wait(1500):
+            self.terminate()
+            self.wait(1500)
+
+    def _superseded(self, serial: int) -> bool:
+        return self.quit_flag or self.latest != serial
+
+    def run(self):
+        while True:
+            with self.cond:
+                while self.req is None and not self.quit_flag:
+                    self.cond.wait()
+                if self.quit_flag:
+                    return
+                serial, sess, prefetch = self.req
+                self.req = None
+            try:
+                if raw_io.is_raw(sess.path) and not raw_io.is_cached(sess.path):
+                    sess.load_draft()
+                    if self._superseded(serial):
+                        continue
+                    self.draft_ready.emit(serial)
+                sess.load_full(background=True)
+                if self._superseded(serial):
+                    continue
+                self.full_ready.emit(serial)
+                for p in prefetch:                       # Nachbarbilder vorentwickeln (nur in den Cache)
+                    if self.quit_flag or self.req is not None or self.latest != serial:
+                        break
+                    if raw_io.is_raw(p):
+                        raw_io.decode_background(p, True)
+                        raw_io.decode_background(p, False)
+            except Exception as exc:  # noqa: BLE001
+                self.failed.emit(f"{type(exc).__name__}: {exc}")
+            finally:
+                sess = None
+
 
 class ThumbWorker(QThread):
     """Liest nur die eingebetteten JPEG-Vorschauen (billig). Haelt keine Bilddaten."""

@@ -295,6 +295,7 @@ class MainWindow(QMainWindow):
         self._down = True
         self.library.shutdown()
         self.render.worker.stop()
+        self.render.full.stop()
         self.exporter.shutdown()
 
     # ---- Aktionen

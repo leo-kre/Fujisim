@@ -99,7 +99,13 @@ uv run python -m fujisim.cli foto.ARW --sim "Classic Chrome" --preset preset.jso
 - **Ausschnitts-Rendering:** gerendert wird nur der sichtbare Bereich in Bildschirmauflösung. Je nach Zoom wird
   die passende Pyramidenstufe (1/1, 1/2, 1/4 …) gelesen: Fit = schnell, 100 % und mehr = echte Pixel.
   Mausrad = Zoom, Ziehen = Verschieben, Doppelklick oder `1` = 100 %, `0` = Fit.
-- Beim Laden ist das Bild sofort (halbe Auflösung) bearbeitbar, die volle Auflösung lädt im Hintergrund nach.
+- Beim Laden ist das Bild sofort (halbe Auflösung) bearbeitbar. Danach kommt in ~0,5 s ein schnelles Vollbild (bilineares Demosaicing),
+  damit Zoomen sofort geht; die echte Entwicklung (3–15 s) läuft in einem **eigenen Unterprozess mit niedriger Priorität** und halber Kernzahl
+  und blockiert weder Oberfläche noch Rendering. Das Ergebnis liegt im Platten-Cache (`~/Library/Caches/fujisim/raw`, max. 8 GB, ältestes
+  fliegt zuerst raus; `FUJISIM_NO_CACHE=1` schaltet ihn ab): erneutes Öffnen und Export sind sofort da, und das nächste/vorherige Bild wird
+  im Leerlauf vorentwickelt.
+- Bei starkem Zoom (> 2×) wird der Kontextrand für Unschärfe-Effekte auf den Wert von 2× begrenzt (gemessen: ≤ 1 Stufe Abweichung),
+  sonst würden bei 8× ~80 MP für 1 MP Sichtbares gerechnet.
 - Während des Ziehens an Reglern/Zoom wird in reduzierter Qualität gerendert, danach in voller.
 - Pixelarbeit läuft in parallelen numba-Kernen; Export arbeitet kachelweise (geringer Speicherbedarf).
 

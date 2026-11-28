@@ -192,6 +192,27 @@ class ParityTests(unittest.TestCase):
         self.assertLessEqual(np.abs(preview.astype(int) - corrected.astype(int)).max(), 3)
 
 
+class ZoomMarginTests(unittest.TestCase):
+    def test_capped_margin_changes_deep_zoom_render_by_at_most_one_level(self):
+        from fujisim.core import session as sm
+        rng = np.random.default_rng(7)
+        base = np.linspace(0.02, 0.6, 450)[None, :, None] * np.ones((300, 1, 3))
+        img = (np.clip(base + rng.normal(0, 0.03, (300, 450, 3)), 0, 1) * 65535).astype(np.uint16)
+        es = EditSettings(sim="Neutral", auto_exposure=False, clarity=4.0, halation=0.3, bloom=0.3, highlights=-40.0, shadows=30.0)
+        sess = session(img)
+        sess._build(0)
+        args = (es, 4.0, 700, 450, 400, 300)
+        old = sm.CAP_DEEP_ZOOM_MARGIN
+        try:
+            sm.CAP_DEEP_ZOOM_MARGIN = False
+            ref = sess.render(*args).astype(int)
+            sm.CAP_DEEP_ZOOM_MARGIN = True
+            out = sess.render(*args).astype(int)
+        finally:
+            sm.CAP_DEEP_ZOOM_MARGIN = old
+        self.assertLessEqual(np.abs(out - ref).max(), 1)
+
+
 class NamingTests(unittest.TestCase):
     def test_template(self):
         s = EditSettings(sim="Classic Chrome")

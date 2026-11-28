@@ -1,8 +1,13 @@
 """RAW-Decoding (Sony ARW u.a.) ueber libraw/rawpy."""
 from __future__ import annotations
 
+import hashlib
 import io
 import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
 
 import numpy as np
 import rawpy
@@ -73,9 +78,12 @@ def _wb_ratio(raw) -> np.ndarray:
     return np.ones(3, np.float32)
 
 
-def _decode(path: str, half: bool):
-    if not is_raw(path):
-        return _decode_image(path, half)
+def _decode_raw(path: str, half: bool, draft: bool = False):
+    """libraw-Entwicklung -> (linear ProPhoto uint16, WB-Verhaeltnis). `draft`: schnelle bilineare Interpolation
+    (Vollaufloesung in ~0,5 s statt >10 s) als Zwischenbild, bis die echte Entwicklung fertig ist."""
+    kw = {}
+    if draft and not half:
+        kw["demosaic_algorithm"] = rawpy.DemosaicAlgorithm.LINEAR
     with rawpy.imread(path) as raw:
         ratio = _wb_ratio(raw)
         rgb = raw.postprocess(
@@ -85,8 +93,116 @@ def _decode(path: str, half: bool):
             gamma=(1, 1),
             output_color=rawpy.ColorSpace.ProPhoto,
             half_size=half,
+            **kw,
         )
     return rgb, ratio
+
+
+# ---------------------------------------------------------------- Platten-Cache der Entwicklung
+# Die volle RAW-Entwicklung dauert je nach Kamera/Rechner 3-15 s. Das Ergebnis (bitgleich) liegt danach im Cache:
+# erneutes Oeffnen, Nachbarbilder (Vorladen) und Export sind sofort da. Aelteste Dateien werden bei Ueberlauf geloescht.
+CACHE_DIR = Path.home() / "Library" / "Caches" / "fujisim" / "raw"
+CACHE_LIMIT = 8 * 1024 ** 3
+_CACHE_VERSION = "v1"
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _cache_key(path: str, half: bool) -> str | None:
+    if os.environ.get("FUJISIM_NO_CACHE"):
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    raw = f"{os.path.abspath(path)}|{st.st_mtime_ns}|{st.st_size}|{'h' if half else 'f'}|{_CACHE_VERSION}|{rawpy.__version__}"
+    return hashlib.sha1(raw.encode()).hexdigest()[:24]
+
+
+def _cache_read(key: str):
+    f = CACHE_DIR / f"{key}.npy"
+    try:
+        rgb = np.load(f, mmap_mode="r")
+        ratio = np.load(CACHE_DIR / f"{key}.ratio.npy")
+        os.utime(f)                                    # zuletzt benutzt
+        return rgb, ratio.astype(np.float32)
+    except Exception:  # noqa: BLE001  - fehlend/kaputt: neu entwickeln
+        return None
+
+
+def _cache_write(key: str, rgb: np.ndarray, ratio: np.ndarray) -> None:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = CACHE_DIR / f"{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "wb") as fh:
+            np.save(fh, rgb)
+        np.save(CACHE_DIR / f"{key}.ratio.npy", np.asarray(ratio, np.float32))
+        os.replace(tmp, CACHE_DIR / f"{key}.npy")
+        _evict()
+    except OSError:
+        pass
+
+
+def _evict() -> None:
+    files = [f for f in CACHE_DIR.glob("*.npy") if not f.name.endswith(".ratio.npy")]
+    sizes = {f: f.stat().st_size for f in files}
+    total = sum(sizes.values())
+    for f in sorted(files, key=lambda x: x.stat().st_mtime):
+        if total <= CACHE_LIMIT:
+            break
+        try:
+            f.unlink()
+            (CACHE_DIR / f"{f.stem}.ratio.npy").unlink(missing_ok=True)
+            total -= sizes[f]
+        except OSError:
+            pass
+
+
+def is_cached(path: str, half: bool = False) -> bool:
+    key = _cache_key(path, half) if is_raw(path) else None
+    return key is not None and (CACHE_DIR / f"{key}.npy").exists()
+
+
+def _decode(path: str, half: bool):
+    if not is_raw(path):
+        return _decode_image(path, half)
+    key = _cache_key(path, half)
+    if key is None:
+        return _decode_raw(path, half)
+    with _locks_guard:
+        lock = _locks.setdefault(key, threading.Lock())
+    with lock:                                       # dieselbe Datei nie doppelt entwickeln (Vorladen vs. Laden)
+        hit = _cache_read(key)
+        if hit is not None:
+            return hit
+        rgb, ratio = _decode_raw(path, half)
+        _cache_write(key, rgb, ratio)
+        return rgb, ratio
+
+
+def decode_background(path: str, half: bool = False):
+    """Wie _decode, aber die Entwicklung laeuft in einem Unterprozess mit niedriger Prioritaet und halber Kernzahl.
+    Sonst rauben libraws OpenMP-Threads dem Vorschau-Rendering (numba) und der Oberflaeche die Rechenzeit."""
+    key = _cache_key(path, half) if is_raw(path) else None
+    if key is None:
+        return _decode(path, half)
+    hit = _cache_read(key)
+    if hit is not None:
+        return hit
+    env = dict(os.environ, OMP_NUM_THREADS=str(max(2, (os.cpu_count() or 4) // 2)))
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[2]), env.get("PYTHONPATH")]))
+    try:
+        subprocess.run([sys.executable, "-m", "fujisim.core.raw_worker", path, "h" if half else "f"], env=env, check=True,
+                       timeout=900, preexec_fn=lambda: os.nice(10), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        hit = _cache_read(key)
+    except (OSError, subprocess.SubprocessError):
+        hit = None
+    return hit if hit is not None else _decode(path, half)             # Notfall: im eigenen Prozess
+
+
+def decode_draft(path: str):
+    """Schnelles Vollbild-Zwischenbild (nicht gecacht, nur fuer RAW)."""
+    return _decode_raw(path, False, draft=True)
 
 
 def auto_gain(lin: np.ndarray, target: float = 0.13) -> float:
