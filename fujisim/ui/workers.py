@@ -174,3 +174,77 @@ class ExportTask(QRunnable):
 class Signals(QObject):
     export_progress = Signal(int, str)
     export_done = Signal(int, list)
+
+
+class CloudFetcher(QThread):
+    """Laedt nur in iCloud liegende Dateien im Hintergrund herunter (macOS `brctl download`, sonst Lesen), damit sie
+    schon lokal sind, wenn man sie auswaehlt. Hoechstens WINDOW Downloads gleichzeitig; Auswahl hat Vorrang (`bump`)."""
+    ready = Signal(str)                  # Datei ist jetzt lokal
+    WINDOW = 4
+    TIMEOUT = 1800                       # s je Datei, danach aufgeben
+
+    def __init__(self):
+        super().__init__()
+        self.cond = threading.Condition()
+        self.queue: list[str] = []
+        self.quit_flag = False
+
+    def request(self, paths) -> None:
+        with self.cond:
+            self.queue += [p for p in paths if p not in self.queue]
+            self.cond.notify()
+
+    def bump(self, path: str) -> None:
+        with self.cond:
+            if path in self.queue:
+                self.queue.remove(path)
+                self.queue.insert(0, path)
+                self.cond.notify()
+
+    def stop(self) -> None:
+        with self.cond:
+            self.quit_flag = True
+            self.queue.clear()
+            self.cond.notify()
+        self.wait(2000)
+
+    @staticmethod
+    def _trigger(path: str) -> None:
+        import subprocess
+        try:
+            subprocess.run(["brctl", "download", path], check=False, timeout=20,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            try:                         # Fallback: Lesen loest den Download aus
+                with open(path, "rb") as fh:
+                    fh.read(1)
+            except OSError:
+                pass
+
+    def run(self):
+        active: dict[str, float] = {}    # Pfad -> Startzeit
+        while True:
+            with self.cond:
+                while not self.quit_flag and not self.queue and not active:
+                    self.cond.wait()
+                if self.quit_flag:
+                    return
+                starts = []
+                while self.queue and len(active) + len(starts) < self.WINDOW:
+                    starts.append(self.queue.pop(0))
+            now = time.monotonic()
+            for p in starts:
+                if raw_io.is_dataless(p):
+                    self._trigger(p)
+                    active[p] = now
+                else:
+                    self.ready.emit(p)
+            for p, t0 in list(active.items()):
+                if not raw_io.is_dataless(p):
+                    del active[p]
+                    self.ready.emit(p)
+                elif now - t0 > self.TIMEOUT or not os.path.exists(p):
+                    del active[p]
+            with self.cond:
+                if not self.quit_flag:
+                    self.cond.wait(0.7 if active else 0.0)

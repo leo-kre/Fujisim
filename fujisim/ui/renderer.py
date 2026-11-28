@@ -61,6 +61,8 @@ class RenderController(QObject):
         self.worker.post_load(self.load_serial, path)
         self.load_t0 = time.perf_counter()
         self.load_cloud = raw_io.is_dataless(path)
+        if self.load_cloud:
+            self.win.library.cloud.bump(path)
         self.load_timer.start()
         self._tick_loading()
 

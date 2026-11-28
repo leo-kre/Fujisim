@@ -13,7 +13,7 @@ from ..files import naming
 from ..files.store import Store, sidecar_path
 from .document import Document
 from .widgets.filmstrip import THUMB_H, THUMB_W, TRASH_DIR, FilmStrip, is_trashed
-from .workers import ThumbWorker
+from .workers import CloudFetcher, ThumbWorker
 
 FILTERS = ["Alle", "★ ≥ 1", "★ ≥ 2", "★ ≥ 3", "★ ≥ 4", "★ 5", "⚑ Picks", "✗ Abgelehnt", "Ohne Abgelehnte", "🗑 Papierkorb"]
 
@@ -39,6 +39,9 @@ class Library(QObject):
         self.shown = 0
         self._threads: list[ThumbWorker] = []
         self._ph: QIcon | None = None
+        self.cloud = CloudFetcher()
+        self.cloud.ready.connect(self.on_cloud_ready)
+        self.cloud.start()
         strip.rate.connect(self.set_rating_toggle)
         strip.trashToggled.connect(self.toggle_trash)
 
@@ -88,7 +91,7 @@ class Library(QObject):
         self._add(self.gather(paths), select)
 
     def _add(self, files, select: str | None) -> None:
-        new, store, doc = [], self.store, self.doc
+        new, cloud, store, doc = [], [], self.store, self.doc
         self.strip.blockSignals(True)
         for f in files:
             sp = str(f)
@@ -105,11 +108,17 @@ class Library(QObject):
             self.update_item(sp)
             if raw_io.is_dataless(sp):
                 it.setData(Qt.UserRole + 1, True)
-                it.setToolTip("Nur in iCloud – wird beim Öffnen heruntergeladen")
+                it.setToolTip("Nur in iCloud – wird im Hintergrund heruntergeladen")
+                cloud.append(sp)
             else:
                 new.append(sp)
         self.strip.blockSignals(False)
         self.apply_filter()
+        if cloud:                                 # iCloud-Dateien im Hintergrund holen (das aktuelle Bild zuerst)
+            if select in cloud:
+                cloud.remove(select)
+                cloud.insert(0, select)
+            self.cloud.request(cloud)
         if new:                                   # Vorschauen: zuerst das Bild, das gleich angezeigt wird
             first = select if select in new else None
             if first:
@@ -142,6 +151,19 @@ class Library(QObject):
             pm = QPixmap.fromImage(img)
             pm.setDevicePixelRatio(2.0)   # Vorschau ist 2x gross -> scharf auf Retina
             it.setIcon(QIcon(pm))
+
+    def on_cloud_ready(self, path: str) -> None:
+        """Datei ist jetzt lokal: Wolken-Marke weg, Vorschau nachladen."""
+        it = self.items.get(path)
+        if it is None:
+            return
+        it.setData(Qt.UserRole + 1, False)
+        it.setToolTip(Path(path).name)
+        self.strip.viewport().update()
+        tw = ThumbWorker([path])
+        tw.thumb.connect(self.on_thumb)
+        self._threads = [x for x in self._threads if x.isRunning()] + [tw]
+        tw.start()
 
     def update_item(self, path) -> None:
         it = self.items.get(path)
@@ -270,6 +292,7 @@ class Library(QObject):
             self.add_paths(paths, select=cur if cur in paths else None)
 
     def shutdown(self) -> None:
+        self.cloud.stop()
         for tw in self._threads:
             try:
                 tw.requestInterruption()

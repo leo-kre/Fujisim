@@ -176,6 +176,35 @@ class LutTests(unittest.TestCase):
         self.assertEqual(cached.size, 65)
 
 
+class CloudFetcherTests(unittest.TestCase):
+    def test_downloads_in_background_and_prioritises(self):
+        import time
+        from unittest import mock
+
+        from PySide6.QtCore import Qt
+
+        from fujisim.core import raw_io
+        from fujisim.ui.workers import CloudFetcher
+        local = {"a": False, "b": False, "c": False}          # False = nur in iCloud
+        order = []
+        done = []
+        f = CloudFetcher()
+        f.WINDOW = 1
+        f._trigger = lambda p: (order.append(p), local.__setitem__(p, True))
+        f.ready.connect(done.append, Qt.DirectConnection)
+        with mock.patch.object(raw_io, "is_dataless", lambda p: not local[p]), \
+                mock.patch("os.path.exists", lambda p: True):
+            f.start()
+            f.request(["a", "b", "c"])
+            f.bump("c")
+            deadline = time.time() + 10
+            while len(done) < 3 and time.time() < deadline:
+                time.sleep(0.05)
+            f.stop()
+        self.assertEqual(sorted(done), ["a", "b", "c"])
+        self.assertEqual(set(order), {"a", "b", "c"})
+
+
 class PresetDirTests(unittest.TestCase):
     def test_default_dir_is_project_presets(self):
         os.environ.pop("FUJISIM_PRESET_DIR", None)
