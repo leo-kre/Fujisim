@@ -321,3 +321,72 @@ def k_corr(e, grid, strength):
                 c0 = c00 + (c10 - c00) * fg
                 c1 = c01 + (c11 - c01) * fg
                 e[i, j, c] += strength * (c0 + (c1 - c0) * fb)
+
+
+# ------------------------------------------------------------------ Altes Objektiv: Randunschaerfe + Swirl
+@njit(inline="always")
+def _edge_weight(r, r0):
+    t = (r - r0) / (1.0 - r0)
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    return t * t * (3.0 - 2.0 * t)
+
+
+@njit(parallel=True, cache=True, fastmath=True)
+def k_lens_blend(b, out, lvl_scale, cx, cy, ox, oy, norm, r0):
+    """b: (4,h,w,3) = Original + 3 zunehmend unscharfe Kopien. Je Pixel wird nach dem Abstand zur Bildmitte
+    (globale Koordinaten -> kachelunabhaengig) zwischen den Stufen gemischt: Mitte scharf, Rand/Ecken unscharf."""
+    h, w = out.shape[0], out.shape[1]
+    for i in prange(h):
+        gy = oy + i + 0.5 - cy
+        for j in range(w):
+            gx = ox + j + 0.5 - cx
+            r = math.sqrt(gx * gx + gy * gy) / norm
+            lv = _edge_weight(r, r0) * lvl_scale
+            i0 = int(lv)
+            if i0 > 2:
+                i0 = 2
+            f = lv - i0
+            for c in range(3):
+                out[i, j, c] = b[i0, i, j, c] * (1.0 - f) + b[i0 + 1, i, j, c] * f
+
+
+@njit(parallel=True, cache=True, fastmath=True)
+def k_swirl(src, out, cx, cy, ox, oy, norm, r0, theta_max, n):
+    """Tangentiale Verwischung (Drehunschaerfe) um die Bildmitte: je Pixel wird ueber einen Kreisbogen gemittelt,
+    dessen Winkel mit dem Abstand zur Mitte waechst (innen unveraendert)."""
+    h, w = src.shape[0], src.shape[1]
+    for i in prange(h):
+        dy = oy + i + 0.5 - cy
+        for j in range(w):
+            dx = ox + j + 0.5 - cx
+            r = math.sqrt(dx * dx + dy * dy) / norm
+            th = theta_max * _edge_weight(r, r0)
+            if th < 1e-4:
+                for c in range(3):
+                    out[i, j, c] = src[i, j, c]
+                continue
+            a0 = a1 = a2 = 0.0
+            wsum = 0.0
+            for k in range(n):
+                t = 2.0 * k / (n - 1) - 1.0
+                a = th * t
+                ca, sa = math.cos(a), math.sin(a)
+                lx = cx + dx * ca - dy * sa - ox - 0.5
+                ly = cy + dx * sa + dy * ca - oy - 0.5
+                lx = 0.0 if lx < 0.0 else (w - 1.001 if lx > w - 1.001 else lx)
+                ly = 0.0 if ly < 0.0 else (h - 1.001 if ly > h - 1.001 else ly)
+                x0 = int(lx)
+                y0 = int(ly)
+                fx = lx - x0
+                fy = ly - y0
+                wt = 1.0 - 0.6 * t * t               # Gewicht zur Bogenmitte hin (glatter als Box)
+                wsum += wt
+                a0 += wt * ((src[y0, x0, 0] * (1 - fx) + src[y0, x0 + 1, 0] * fx) * (1 - fy)
+                            + (src[y0 + 1, x0, 0] * (1 - fx) + src[y0 + 1, x0 + 1, 0] * fx) * fy)
+                a1 += wt * ((src[y0, x0, 1] * (1 - fx) + src[y0, x0 + 1, 1] * fx) * (1 - fy)
+                            + (src[y0 + 1, x0, 1] * (1 - fx) + src[y0 + 1, x0 + 1, 1] * fx) * fy)
+                a2 += wt * ((src[y0, x0, 2] * (1 - fx) + src[y0, x0 + 1, 2] * fx) * (1 - fy)
+                            + (src[y0 + 1, x0, 2] * (1 - fx) + src[y0 + 1, x0 + 1, 2] * fx) * fy)
+            out[i, j, 0] = a0 / wsum
+            out[i, j, 1] = a1 / wsum
+            out[i, j, 2] = a2 / wsum

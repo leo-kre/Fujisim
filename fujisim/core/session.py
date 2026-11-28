@@ -237,7 +237,7 @@ class ImageSession:
         m = margin_px(s, max(Wz, Hz))
         # Die Kontextraender (Unschaerfe-Effekte ~ lange Kante) wachsen mit dem Zoom - bei 8x waeren es ~80 MP fuer 1 MP
         # Sichtbares. Ab dem Rand, der bei 2x noetig waere, aendert mehr Kontext das Bild um <= 1 Stufe (gemessen) -> kappen.
-        if CAP_DEEP_ZOOM_MARGIN and z > 2.0:
+        if CAP_DEEP_ZOOM_MARGIN and z > 2.0 and not (s.oldlens_blur or s.oldlens_swirl):   # Swirl/Randunschaerfe brauchen den vollen Rand
             m = min(m, margin_px(s, 2.0 * max(self.W, self.H)))
         xa, ya = max(0, X0 - m), max(0, Y0 - m)
         if s.cnr > 0 or s.lnr > 0:       # Kachelursprung auf festes Raster -> identische Skalenzerlegung in allen Kacheln

@@ -192,6 +192,28 @@ class ParityTests(unittest.TestCase):
         self.assertLessEqual(np.abs(preview.astype(int) - corrected.astype(int)).max(), 3)
 
 
+class OldLensTests(unittest.TestCase):
+    def test_tiles_match_whole_image(self):
+        rng = np.random.default_rng(11)
+        H, W = 400, 600
+        img = (np.clip(0.1 + rng.random((H, W, 3)) * 0.5, 0, 1) * 65535).astype(np.uint16)
+        es = EditSettings(sim="Neutral", auto_exposure=False, oldlens_blur=0.8, oldlens_swirl=0.7, oldlens_vig=0.5)
+        whole = session(img).render(es, 1.0, 0, 0, W, H).astype(int)
+        s2 = session(img)
+        parts = np.concatenate([s2.render(es, 1.0, 0, 0, W, 200), s2.render(es, 1.0, 0, 200, W, 200)]).astype(int)
+        self.assertLessEqual(np.abs(parts - whole).max(), 2)
+
+    def test_centre_untouched_edges_change(self):
+        img = np.zeros((300, 300, 3), np.uint16)
+        img[::2] = 40000                               # feine Streifen: Unschaerfe macht sie sichtbar glatter
+        es = EditSettings(sim="Neutral", auto_exposure=False)
+        on = EditSettings(sim="Neutral", auto_exposure=False, oldlens_blur=1.0)
+        a = session(img).render(es, 1.0, 0, 0, 300, 300).astype(int)
+        b = session(img).render(on, 1.0, 0, 0, 300, 300).astype(int)
+        self.assertEqual(np.abs(a[140:160, 140:160] - b[140:160, 140:160]).max(), 0)
+        self.assertGreater(np.abs(a[:20, :20] - b[:20, :20]).mean(), 5)
+
+
 class ZoomMarginTests(unittest.TestCase):
     def test_capped_margin_changes_deep_zoom_render_by_at_most_one_level(self):
         from fujisim.core import session as sm

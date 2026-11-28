@@ -13,8 +13,10 @@ def _warm_up() -> None:
 
         from ..core.pipeline import Ctx, process_region
         from ..core.settings import EditSettings
-        lin = np.full((8, 8, 3), 0.1, np.float32)
-        process_region(lin, EditSettings(sim="Neutral", clarity=1.0, grain_effect="Weak"), Ctx(1.0, 8, 8, 0, 0))
+        lin = np.full((48, 48, 3), 0.1, np.float32)
+        ctx = Ctx(1.0, 48, 48, 0, 0)
+        process_region(lin, EditSettings(sim="Neutral", clarity=1.0, grain_effect="Weak"), ctx)
+        process_region(lin, EditSettings(sim="Neutral", oldlens_blur=0.5, oldlens_swirl=0.5), ctx)      # Kernel des Alten Objektivs
         from ..core.stages import grading
         grading.curve_lut([[0, 0], [0.5, 0.6], [1, 1]])
     except Exception:  # noqa: BLE001

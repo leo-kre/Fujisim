@@ -114,6 +114,21 @@ class GeometryOpsTests(unittest.TestCase):
         self.assertEqual((new.rot90, new.masks, new.sim), (1, [], "Provia"))
 
 
+class DuplicateMaskTests(unittest.TestCase):
+    def test_copy_is_independent_shifted_and_in_bounds(self):
+        brush = {"kind": "brush", "strokes": [[[0.2, 0.2], [0.99, 0.5]]], "radius": 0.05, "feather": 0.5, "ev": 1.0}
+        c = docops.duplicate_mask(brush)
+        self.assertEqual([round(v, 9) for v in c["strokes"][0][0]], [0.23, 0.23])
+        self.assertEqual(c["strokes"][0][1][0], 1.0)                 # bleibt im Bild
+        self.assertEqual((c["radius"], c["ev"]), (0.05, 1.0))
+        c["strokes"][0][0][0] = 0.9
+        self.assertEqual(brush["strokes"][0][0], [0.2, 0.2])         # Original unveraendert
+        lin = docops.duplicate_mask({"kind": "linear", "x0": 0.5, "y0": 0.1, "x1": 0.5, "y1": 0.9, "ev": -1.0, "invert": True})
+        self.assertEqual((round(lin["x0"], 9), round(lin["y1"], 9), lin["invert"], lin["ev"]), (0.53, 0.93, True, -1.0))
+        rad = docops.duplicate_mask({"kind": "radial", "cx": 0.3, "cy": 0.5, "rx": 0.2, "ry": 0.2, "temp": 30})
+        self.assertEqual((round(rad["cx"], 9), round(rad["cy"], 9), rad["rx"], rad["temp"]), (0.33, 0.53, 0.2, 30))
+
+
 class FilterTests(unittest.TestCase):
     def test_filters(self):
         self.assertTrue(visible(0, 0, "", False))

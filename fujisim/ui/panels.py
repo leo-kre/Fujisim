@@ -39,6 +39,8 @@ SLIDERS = {
     # kleinen Bereich; gespeichert wird weiterhin der unveraenderte Wert -> Presets/Bearbeitungen sehen gleich aus.
     "halation": ("Halation", 0, 100, 2000, 0), "bloom": ("Bloom", 0, 100, 2000, 0),
     "vignette": ("Vignette", 0, 100, 100, 2),
+    "oldlens_blur": ("Randunschärfe", 0, 100, 100, 2), "oldlens_swirl": ("Swirl", 0, 100, 100, 2),
+    "oldlens_vig": ("Vignette (leicht)", 0, 100, 100, 2),
     "lens_vig": ("Vignettierung korrigieren", -100, 100, 1, 0), "lens_dist": ("Verzeichnung", -100, 100, 1, 0),
     "lens_ca": ("Farbsäume (CA)", -100, 100, 1, 0), "angle": ("Gerade ausrichten (°)", -450, 450, 10, 1),
 }
@@ -370,6 +372,10 @@ class EditPanel(QWidget):
         f = self._section(page, "Licht")
         for k in ("halation", "bloom", "vignette"):
             self.slider(f, k)
+        f = self._section(page, "Altes Objektiv")
+        self.hint(f, "Fehler alter Linsen: Rand und Ecken werden unscharf, optional dreht sich der Hintergrund (Swirl) um die Bildmitte.")
+        for k in ("oldlens_blur", "oldlens_swirl", "oldlens_vig"):
+            self.slider(f, k)
 
     def _geometry(self, page):
         f = self._section(page, "Objektivkorrektur (manuell)")
@@ -440,6 +446,7 @@ class EditPanel(QWidget):
         self.mask_on.toggled.connect(lambda v: self.ed.on_mask_slider("on", v))
         mrow.addWidget(self.mask_invert)
         mrow.addWidget(self.mask_on)
+        mrow.addWidget(self.button("Duplizieren", self.ed.duplicate_mask, "Gewählte Maske kopieren (leicht versetzt)"))
         mrow.addWidget(self.button("Löschen", self.ed.delete_mask))
         f.addRow(mrow)
         self._brush_slider(f)

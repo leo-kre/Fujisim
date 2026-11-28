@@ -123,7 +123,8 @@ unten der Filmstreifen. Die Reiter werden erst beim ersten Öffnen aufgebaut (ku
 - **Weißabgleich**: Pipette (`W`, Größe wählbar), **Auto** (Grau-Welt), Modus „Custom“.
 - **Rauschen**: Farbrauschen (wavelet-basiert, wie darktable „astrophoto denoise“), Helligkeitsrauschen, Hot-Pixel. Export misst das Rauschen global (nicht je Kachel).
 - **Objektiv (manuell)**: Vignettierung, Verzeichnung, Farbsäume. (Keine Lensfun-Datenbank eingebunden.)
-- **Lokal**: Verlaufs-, Radial-, Ellipsen- und Pinselmasken mit Belichtung/Temperatur/Tint/Sättigung. **Retusche**: Stempel (Heilen/Klonen, `S`).
+- **Altes Objektiv** (Reiter Effekte): simuliert Fehler alter Linsen – **Randunschärfe** (zum Rand und in die Ecken zunehmend, Mitte bleibt scharf), **Swirl** (Drehunschärfe des Hintergrunds um die Bildmitte, wie bei Helios-Objektiven) und eine **leichte Vignette**. Wirkt im linearen Licht, relativ zur Bildgröße (Vorschau, Zoom und Export sehen gleich aus).
+- **Lokal**: Verlaufs-, Radial-, Ellipsen- und Pinselmasken (**Duplizieren** kopiert die gewählte Maske leicht versetzt) mit Belichtung/Temperatur/Tint/Sättigung. **Retusche**: Stempel (Heilen/Klonen, `S`).
   Masken und Stempel gelten pro Bild (nicht in Presets / „Apply to all“).
 - **Filmstreifen**: Sterne (Strg/Cmd+0…5, 0 = löschen), Pick `P`, Ablehnen `X`, Entf = in `_TRASH`, Filter. Mehrfachauswahl + „Auf Auswahl“, Kopieren/Einfügen (Strg/Cmd+Shift+C/V).
 - **Sidecar** `<Bild>.fujisim.json`: Bearbeitung und Bewertung wandern mit dem Bild.

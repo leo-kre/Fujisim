@@ -4,6 +4,7 @@ Alles hier ist rein datenbezogen und wird von `tests/test_document.py` getestet;
 """
 from __future__ import annotations
 
+import copy
 import time
 from dataclasses import asdict
 
@@ -68,6 +69,22 @@ def flip(s: EditSettings, axis: str) -> None:
             s.flip_v = not s.flip_v
         s.crop_y = 1 - s.crop_y - s.crop_h
     s.angle = -s.angle if s.angle else 0.0
+
+
+def duplicate_mask(m: dict, offset: float = 0.03) -> dict:
+    """Tiefe Kopie einer Maske, um `offset` (Anteil des Bildes) nach rechts unten versetzt, damit sie sichtbar neben
+    dem Original liegt. Positionen bleiben im Bild (0..1); Radien/Weichheit/Werte bleiben gleich."""
+    new = copy.deepcopy(m)
+
+    def shift(v, d):
+        return min(max(v + d, 0.0), 1.0)
+
+    for kx, ky in (("x0", "y0"), ("x1", "y1"), ("cx", "cy")):
+        if kx in new and ky in new:
+            new[kx], new[ky] = shift(new[kx], offset), shift(new[ky], offset)
+    if "strokes" in new:
+        new["strokes"] = [[[shift(x, offset), shift(y, offset)] for x, y in stroke] for stroke in new["strokes"]]
+    return new
 
 
 def reset_geometry(s: EditSettings) -> None:

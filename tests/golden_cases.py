@@ -111,6 +111,8 @@ SETTINGS_MATRIX = {
     "geo-flip": dict(rot90=1, flip_h=True),
     "mono-acros": dict(sim="Acros", mono_filter="yellow", mono_wc=8.0, mono_mg=-6.0),
     "mono-red": dict(sim="Acros", mono_filter="red"),
+    "oldlens-blur": dict(oldlens_blur=0.7), "oldlens-swirl": dict(oldlens_swirl=0.7),
+    "oldlens-all": dict(oldlens_blur=0.8, oldlens_swirl=0.6, oldlens_vig=0.7),
     "custom-lut": dict(lut_path=str(ROOT / "luts" / "PROVIA.cube"), lut_strength=0.6),
     "combo": dict(sim="Classic Chrome", grain_effect="Strong", grain_size="Large", color_chrome="Strong",
                   color_chrome_blue="Strong", clarity=-1.0, noise_reduction=-4.0, color=1.0, shadow_tone=-2.0,

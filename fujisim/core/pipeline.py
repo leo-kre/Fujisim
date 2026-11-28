@@ -116,6 +116,10 @@ def margin_px(s: EditSettings, long_px: float) -> int:
         m = max(m, int(0.08 * long_px))
     if s.clarity:
         m = max(m, int(0.08 * long_px))
+    if s.oldlens_blur > 0:
+        m = max(m, int(0.04 * long_px * s.oldlens_blur) + 2)
+    if s.oldlens_swirl > 0:
+        m = max(m, int(0.09 * long_px * s.oldlens_swirl) + 2)
     return m
 
 
@@ -165,8 +169,12 @@ def _scene(lin, s, ctx, use_fuji):
     if s.halation > 0 or s.bloom > 0:
         luma_w = color.LUMA_FGC if use_fuji else color.LUMA_SRGB
         x = effects.halation_bloom(x, luma_w, s.halation, s.bloom, ctx.long_px)
+    if s.oldlens_blur > 0 or s.oldlens_swirl > 0:
+        x = effects.old_lens(x, ctx.ox, ctx.oy, ctx.full_w, ctx.full_h, s.oldlens_blur, s.oldlens_swirl, ctx.long_px)
     if s.vignette > 0:
         x = x * effects.vignette_gain(h, w, ctx.ox, ctx.oy, ctx.full_w, ctx.full_h, s.vignette)
+    if s.oldlens_vig > 0:
+        x = x * effects.vignette_gain(h, w, ctx.ox, ctx.oy, ctx.full_w, ctx.full_h, 0.55 * s.oldlens_vig)
     return x
 
 

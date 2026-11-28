@@ -55,6 +55,10 @@ class EditSettings:
     cnr_edge: float = 0.5               # Kantenschutz 0..1
     lnr: float = 0.0                    # Helligkeitsrauschen 0..1
     hotpix: bool = False                # Hot-Pixel entfernen
+    # --- Altes Objektiv (Fehler simulieren): Randunschaerfe, Swirl, leichte Vignette (0..1) ---
+    oldlens_blur: float = 0.0
+    oldlens_swirl: float = 0.0
+    oldlens_vig: float = 0.0
     # --- Objektivkorrektur (manuell) ---
     lens_vig: float = 0.0               # Vignettierung korrigieren -100..100
     lens_dist: float = 0.0              # Verzeichnung: + tonnenfoermig korrigieren, - kissenfoermig -100..100

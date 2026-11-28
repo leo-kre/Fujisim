@@ -83,6 +83,26 @@ def halation_bloom(x: np.ndarray, luma_w: np.ndarray, halation: float, bloom: fl
     return x
 
 
+def old_lens(x: np.ndarray, ox: float, oy: float, full_w: float, full_h: float, blur_amt: float, swirl_amt: float,
+             long_px: float) -> np.ndarray:
+    """Fehler alter Objektive (linear): zum Rand/in die Ecken zunehmende Unschaerfe und optional Swirl (Drehunschaerfe um die
+    Bildmitte, wie bei Helios-Objektiven). Abstand ueber globale Koordinaten -> Vorschau, Zoom und Export gleich."""
+    from .. import kernels
+    cx, cy = full_w / 2.0, full_h / 2.0
+    norm = float(np.hypot(full_w, full_h)) / 2.0
+    out = np.ascontiguousarray(x, np.float32)
+    if blur_amt > 0:
+        smax = max(0.5, 0.012 * long_px * blur_amt)
+        stack = np.stack([out] + [blur(out, smax * k / 3.0) for k in (1, 2, 3)]).astype(np.float32)
+        out = np.empty_like(out)
+        kernels.k_lens_blend(stack, out, 3.0, cx, cy, float(ox), float(oy), norm, 0.30)
+    if swirl_amt > 0:
+        res = np.empty_like(out)
+        kernels.k_swirl(out, res, cx, cy, float(ox), float(oy), norm, 0.20, 0.12 * swirl_amt, 17)
+        out = res
+    return out
+
+
 def vignette_gain(h: int, w: int, ox: float, oy: float, full_w: float, full_h: float, amount: float):
     """Vignette ueber absolute Koordinaten (Ausschnitt ox,oy im Gesamtbild der Groesse full_w x full_h)."""
     long = max(full_w, full_h)

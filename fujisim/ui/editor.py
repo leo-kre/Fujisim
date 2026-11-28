@@ -644,6 +644,18 @@ class Editor:
         self.view.update()
         self.changed(True)
 
+    def duplicate_mask(self) -> None:
+        s = self.cur()
+        m = self._sel()
+        if not s or m is None:
+            return
+        self.checkpoint()
+        s.masks.append(docops.duplicate_mask(m))
+        self.sel_mask = len(s.masks) - 1
+        self.refresh_masks()
+        self.changed()
+        self.status(f"Maske {self.sel_mask + 1} dupliziert", 3000)
+
     def delete_mask(self) -> None:
         s = self.cur()
         if not s or self._sel() is None:
